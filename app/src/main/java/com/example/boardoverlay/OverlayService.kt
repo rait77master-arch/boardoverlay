@@ -84,7 +84,7 @@ class OverlayService : Service() {
             } else if (!reader.hasTemplates()) {
                 "нет шаблонов"
             } else if (!eng.ready()) {
-                eng.status
+                "нет движка: " + (eng.lastError ?: "не запущен")
             } else {
                 val fen = reader.read(bmp)
                 fen?.let { eng.bestMove(it) ?: "—" } ?: "пусто"
