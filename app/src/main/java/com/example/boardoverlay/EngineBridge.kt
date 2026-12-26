@@ -24,6 +24,12 @@ class EngineBridge(private val ctx: Context) {
             synchronized(lock) {
                 readyFlag = false
                 lastError = "запуск"
+                if (loadError != null) {
+                    lastError = "loadLibrary: $loadError"
+                    readyFlag = false
+                    Log.d(TAG, lastError!!)
+                    return@synchronized
+                }
                 val big = try {
                     netFile("nn-1c0000000000.nnue", 50_000_000L)
                 } catch (e: Exception) {
@@ -40,7 +46,8 @@ class EngineBridge(private val ctx: Context) {
                 }
                 try {
                     if (!nativeInit()) {
-                        lastError = "jni init failed"
+                        lastError = "nativeInit=false"
+                        readyFlag = false
                         Log.d(TAG, lastError!!)
                         return@synchronized
                     }
@@ -63,9 +70,10 @@ class EngineBridge(private val ctx: Context) {
                     lastError = null
                     readyFlag = true
                     Log.d(TAG, "engine ready")
-                } catch (e: Exception) {
-                    lastError = fail(e.message ?: e.toString())
+                } catch (t: Throwable) {
+                    lastError = "jni: ${t.javaClass.simpleName}: ${t.message}"
                     readyFlag = false
+                    Log.d(TAG, lastError!!)
                 }
             }
         }.apply {
@@ -95,7 +103,7 @@ class EngineBridge(private val ctx: Context) {
                     if (mv.isNullOrBlank() || mv == "(none)") null else mv
                 }
             } catch (e: Exception) {
-                lastError = fail(e.message ?: e.toString())
+                lastError = "jni: ${e.javaClass.simpleName}: ${e.message}"
                 readyFlag = false
                 null
             }
@@ -172,9 +180,7 @@ class EngineBridge(private val ctx: Context) {
                 append(recent.joinToString(" | "))
             }
         }
-        val shown = if (text.length <= 240) text else text.take(237) + "..."
-        Log.d(TAG, shown)
-        return shown
+        return text
     }
 
     private external fun nativeInit(): Boolean
@@ -184,9 +190,16 @@ class EngineBridge(private val ctx: Context) {
 
     companion object {
         private const val TAG = "BoardOverlay"
+        private var loadError: String? = null
 
         init {
-            System.loadLibrary("stockfish")
+            try {
+                System.loadLibrary("stockfish")
+            } catch (e: UnsatisfiedLinkError) {
+                loadError = e.message
+            } catch (e: Throwable) {
+                loadError = "${e.javaClass.simpleName}: ${e.message}"
+            }
         }
     }
 }

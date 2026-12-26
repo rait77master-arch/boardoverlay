@@ -10,6 +10,7 @@
 
     <application
         android:label="BoardOverlay"
+        android:extractNativeLibs="true"
         android:theme="@style/Theme.AppCompat.NoActionBar">
 
         <activity

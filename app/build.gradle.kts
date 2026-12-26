@@ -11,15 +11,18 @@ android {
         applicationId = "com.example.boardoverlay"
         minSdk = 26
         targetSdk = 34
-        versionCode = 12
-        versionName = "1.11"
+        versionCode = 13
+        versionName = "1.12"
         ndk {
             abiFilters += listOf("arm64-v8a")
         }
         externalNativeBuild {
             cmake {
-                cppFlags("-O2", "-DNDEBUG", "-fPIE", "-fPIC")
-                arguments("-DANDROID_STL=c++_static")
+                cppFlags += listOf("-O2", "-DNDEBUG", "-fPIE", "-fPIC", "-static-libstdc++", "-static-libgcc")
+                arguments += listOf(
+                    "-DANDROID_STL=c++_static",
+                    "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON"
+                )
             }
         }
     }
@@ -37,7 +40,7 @@ android {
         buildConfig = true
     }
 
-    ndkVersion = "26.1.10909125"
+    ndkVersion = "27.0.12077973"
 
     externalNativeBuild {
         cmake {
@@ -47,6 +50,9 @@ android {
     }
 
     packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
         resources {
             excludes += "META-INF/**"
             excludes += "**/*.kotlin_metadata"

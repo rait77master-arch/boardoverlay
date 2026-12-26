@@ -11,7 +11,6 @@ import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.IBinder
-import java.io.File
 
 class OverlayService : Service() {
 
@@ -74,14 +73,6 @@ class OverlayService : Service() {
         eng.start()
         engine = eng
 
-        val bin = File(applicationInfo.nativeLibraryDir, "libstockfish.so")
-        val bootUntil = System.currentTimeMillis() + 3_000L
-        val bootLine = if (bin.exists()) {
-            "движок: ${bin.name} ${bin.absolutePath}"
-        } else {
-            "нет движка: not extracted: ${bin.absolutePath}"
-        }
-
         val reader = BoardReader(this)
         lateinit var win: FloatingWindow
         win = FloatingWindow(this) {
@@ -111,16 +102,14 @@ class OverlayService : Service() {
             }
         }
         win.show()
-        win.update(bootLine)
+        win.update("запуск")
         window = win
 
         val cap = ScreenCaptureService(this, proj) { bmp ->
             val previous = FrameHolder.last
             FrameHolder.last = bmp
             val err = eng.lastError
-            val text = if (System.currentTimeMillis() < bootUntil && (err == null || err == "запуск" || eng.ready())) {
-                bootLine
-            } else if (!reader.calibrated()) {
+            val text = if (!reader.calibrated()) {
                 "⚙ калибровка"
             } else if (!reader.hasTemplates()) {
                 "нет шаблонов"

@@ -59,10 +59,12 @@ void engine_main() {
     } catch (...) {
         log_line("uci exception");
     }
+    log_line("jni: uci loop exited");
     g_running = false;
 }
 
 jboolean nativeInit(JNIEnv*, jobject) {
+    log_line("jni: init called");
     if (g_running.load()) {
         return JNI_TRUE;
     }
@@ -74,7 +76,7 @@ jboolean nativeInit(JNIEnv*, jobject) {
     int output[2] = {-1, -1};
     if (socketpair(AF_UNIX, SOCK_STREAM, 0, input) != 0 ||
         socketpair(AF_UNIX, SOCK_STREAM, 0, output) != 0) {
-        log_line("socketpair failed");
+        log_line("jni: socketpair failed");
         close_fd(input[0]);
         close_fd(input[1]);
         close_fd(output[0]);
@@ -83,7 +85,7 @@ jboolean nativeInit(JNIEnv*, jobject) {
     }
 
     if (dup2(input[0], STDIN_FILENO) < 0 || dup2(output[0], STDOUT_FILENO) < 0) {
-        log_line("dup2 failed");
+        log_line("jni: dup2 failed");
         close_fd(input[0]);
         close_fd(input[1]);
         close_fd(output[0]);

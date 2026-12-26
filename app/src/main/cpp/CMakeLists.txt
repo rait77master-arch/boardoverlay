@@ -54,6 +54,14 @@ target_compile_options(stockfish PRIVATE
     -fPIC
     -frtti
     -fexceptions
+    -static-libstdc++
+    -static-libgcc
+)
+
+target_link_options(stockfish PRIVATE
+    -Wl,-z,max-page-size=16384
+    -static-libstdc++
+    -static-libgcc
 )
 
 target_link_libraries(stockfish log atomic m)
