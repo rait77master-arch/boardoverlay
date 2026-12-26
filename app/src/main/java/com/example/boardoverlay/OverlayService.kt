@@ -21,6 +21,7 @@ class OverlayService : Service() {
     private var projection: MediaProjection? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        AppUpdater.check(this)
         if (intent == null || !intent.hasExtra("code") || !intent.hasExtra("data")) {
             return START_NOT_STICKY
         }

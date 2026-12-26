@@ -30,7 +30,7 @@ jobs:
           yes | "$SM" --licenses >/dev/null || true
           "$SM" "platforms;android-34" "build-tools;34.0.0" "build-tools;35.0.0"
           mkdir -p "$HOME/.android"
-          keytool -genkeypair -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          cp signing/debug.keystore "$HOME/.android/debug.keystore"
           curl -fsSL -o /tmp/ndk.zip https://dl.google.com/android/repository/android-ndk-r26b-linux.zip
           rm -rf /tmp/android-ndk-r26b
           unzip -q /tmp/ndk.zip -d /tmp
@@ -96,6 +96,8 @@ jobs:
           fi
           unzip -l "$APK" | grep -E 'libstockfish.so|nn-1c0000000000.nnue|nn-37f18f62d772.nnue'
           ls -lh "$APK"
+          sed -n 's/.*versionCode = \([0-9][0-9]*\).*/\1/p' app/build.gradle.kts | head -1 > version.txt
+          test -s version.txt
 
       - uses: actions/upload-artifact@v4
         with:
@@ -107,7 +109,9 @@ jobs:
         with:
           tag_name: debug
           name: BoardOverlay debug
-          files: app/build/outputs/apk/debug/app-debug.apk
+          files: |
+            app/build/outputs/apk/debug/app-debug.apk
+            version.txt
           fail_on_unmatched_files: true
           overwrite_files: true
           make_latest: true
