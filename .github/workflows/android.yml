@@ -47,12 +47,24 @@ jobs:
           if old not in t:
               raise SystemExit("android alloc patch did not match")
           p.write_text(t.replace(old, new, 1))
-          print("patched memory.cpp")
+          m = Path("/tmp/sfsrc/src/Makefile")
+          mt = m.read_text()
+          oldld = "LDFLAGS += -static-libstdc++ -pie -lm -latomic"
+          newld = "LDFLAGS += -static-libstdc++ -pie -lm -latomic -Wl,-z,max-page-size=16384"
+          if oldld not in mt:
+              raise SystemExit("ldflags patch did not match")
+          m.write_text(mt.replace(oldld, newld, 1))
+          print("patched memory.cpp and Makefile")
           PY
-          make -C /tmp/sfsrc/src -j2 build ARCH=armv8 COMP=ndk LDFLAGS="-Wl,-z,max-page-size=16384"
+          make -C /tmp/sfsrc/src -j2 build ARCH=armv8 COMP=ndk
           ls -lh /tmp/sfsrc/src/stockfish
           test "$(stat -c%s /tmp/sfsrc/src/stockfish)" -gt 10000000
           readelf -h /tmp/sfsrc/src/stockfish | grep -q 'Type:[[:space:]]*DYN'
+          readelf -d /tmp/sfsrc/src/stockfish
+          if readelf -d /tmp/sfsrc/src/stockfish | grep -E 'NEEDED.*libc\+\+|NEEDED.*libatomic'; then
+            echo "engine still needs a library that is not on the device"
+            exit 1
+          fi
           mkdir -p app/src/main/jniLibs/arm64-v8a
           cp /tmp/sfsrc/src/stockfish app/src/main/jniLibs/arm64-v8a/libstockfish.so
           chmod 755 app/src/main/jniLibs/arm64-v8a/libstockfish.so
