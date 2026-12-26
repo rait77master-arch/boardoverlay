@@ -28,9 +28,12 @@ jobs:
             SM="$(find "$SDK/cmdline-tools" -type f -name sdkmanager | head -n 1)"
           fi
           yes | "$SM" --licenses >/dev/null || true
-          "$SM" "platforms;android-34" "build-tools;34.0.0" "ndk;26.1.10909125"
-          NDK="$SDK/ndk/26.1.10909125"
-          test -d "$NDK"
+          "$SM" "platforms;android-34" "build-tools;34.0.0"
+          curl -fsSL -o /tmp/ndk.zip https://dl.google.com/android/repository/android-ndk-r26b-linux.zip
+          rm -rf /tmp/android-ndk-r26b
+          unzip -q /tmp/ndk.zip -d /tmp
+          NDK=/tmp/android-ndk-r26b
+          test -x "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android21-clang++"
           export PATH="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
           echo "using $NDK"
           aarch64-linux-android21-clang++ --version
