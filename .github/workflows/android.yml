@@ -49,13 +49,15 @@ jobs:
           chmod +x ./gradlew
           ./gradlew assembleDebug --no-daemon --stacktrace
           APK=app/build/outputs/apk/debug/app-debug.apk
-          if ! unzip -l "$APK" | grep -q 'libstockfish.so'; then
+          if ! unzip -l "$APK" | grep -q libstockfish.so; then
             echo "Gradle skipped the engine, injecting it"
             rm -rf /tmp/libadd
             mkdir -p /tmp/libadd/lib/arm64-v8a
             cp app/src/main/jniLibs/arm64-v8a/libstockfish.so /tmp/libadd/lib/arm64-v8a/
             chmod 755 /tmp/libadd/lib/arm64-v8a/libstockfish.so
             (cd /tmp/libadd && zip -0 -r "$OLDPWD/$APK" lib/arm64-v8a/libstockfish.so)
+            mkdir -p "$HOME/.android"
+            keytool -genkeypair -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
             BT="$SDK/build-tools/34.0.0"
             "$BT/zipalign" -f -p 4 "$APK" /tmp/app-aligned.apk
             "$BT/apksigner" sign --ks "$HOME/.android/debug.keystore" --ks-pass pass:android --key-pass pass:android /tmp/app-aligned.apk
