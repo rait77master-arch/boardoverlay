@@ -3,6 +3,7 @@ package com.example.boardoverlay
 import android.content.Context
 import java.io.BufferedReader
 import java.io.File
+import java.io.FileOutputStream
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.util.ArrayDeque
@@ -32,6 +33,18 @@ class EngineBridge(private val ctx: Context) {
                 readyFlag = false
                 lastError = "запуск"
                 destroyProcess()
+                val big = try {
+                    netFile("nn-1c0000000000.nnue", 50_000_000L)
+                } catch (e: Exception) {
+                    lastError = "нет сети: " + (e.message ?: e.toString())
+                    return@synchronized
+                }
+                val small = try {
+                    netFile("nn-37f18f62d772.nnue", 1_000_000L)
+                } catch (e: Exception) {
+                    lastError = "нет малой сети: " + (e.message ?: e.toString())
+                    return@synchronized
+                }
                 val path = File(ctx.applicationInfo.nativeLibraryDir, "libstockfish.so")
                 if (!path.exists()) {
                     lastError = "нет libstockfish.so"
@@ -62,15 +75,19 @@ class EngineBridge(private val ctx: Context) {
                         start()
                     }
                     send("uci")
-                    if (!waitFor({ it == "uciok" }, 12_000L)) {
+                    if (!waitFor({ it == "uciok" }, 15_000L)) {
                         lastError = failure("таймаут uciok")
                         destroyProcess()
                         return@synchronized
                     }
+                    recent.clear()
+                    lines.clear()
+                    send("setoption name EvalFile value ${big.absolutePath}")
+                    send("setoption name EvalFileSmall value ${small.absolutePath}")
                     send("setoption name Threads value 2")
                     send("setoption name Hash value 16")
                     send("isready")
-                    if (!waitFor({ it == "readyok" }, 12_000L)) {
+                    if (!waitFor({ it == "readyok" }, 30_000L)) {
                         lastError = failure("таймаут readyok")
                         destroyProcess()
                         return@synchronized
@@ -95,9 +112,10 @@ class EngineBridge(private val ctx: Context) {
             if (!readyFlag || process == null) return null
             return try {
                 lines.clear()
+                recent.clear()
                 send("position fen $fen")
                 send("go depth $depth")
-                val line = waitLine({ it.startsWith("bestmove") }, 15_000L)
+                val line = waitLine({ it.startsWith("bestmove") }, 20_000L)
                 if (line == null) {
                     try {
                         send("stop")
@@ -128,6 +146,24 @@ class EngineBridge(private val ctx: Context) {
         }
     }
 
+    private fun netFile(name: String, minBytes: Long): File {
+        val dir = File(ctx.filesDir, "nnue")
+        if (!dir.exists() && !dir.mkdirs()) {
+            error("не создать каталог nnue")
+        }
+        val out = File(dir, name)
+        if (out.exists() && out.length() >= minBytes) {
+            return out
+        }
+        ctx.assets.open(name).use { input ->
+            FileOutputStream(out).use { output -> input.copyTo(output) }
+        }
+        if (out.length() < minBytes) {
+            error(name + " короткий")
+        }
+        return out
+    }
+
     private fun send(cmd: String) {
         val w = writer ?: return
         w.write(cmd)
@@ -138,7 +174,7 @@ class EngineBridge(private val ctx: Context) {
     private fun remember(line: String) {
         if (line.isEmpty()) return
         recent.addLast(line)
-        while (recent.size > 4) {
+        while (recent.size > 6) {
             recent.removeFirst()
         }
     }
@@ -149,44 +185,61 @@ class EngineBridge(private val ctx: Context) {
 
     private fun waitLine(pred: (String) -> Boolean, timeoutMs: Long): String? {
         val deadline = System.currentTimeMillis() + timeoutMs
+        var deadSince = -1L
         while (true) {
-            if (process?.isAlive == false && lines.isEmpty()) {
-                error(failure("движок завершился"))
-            }
             val left = deadline - System.currentTimeMillis()
             if (left <= 0L) return null
-            val line = lines.poll(left.coerceAtMost(200L), TimeUnit.MILLISECONDS) ?: continue
-            val trimmed = line.trim()
-            if (pred(trimmed)) return trimmed
-            remember(trimmed)
+            val line = lines.poll(left.coerceAtMost(200L), TimeUnit.MILLISECONDS)
+            if (line != null) {
+                deadSince = -1L
+                val trimmed = line.trim()
+                if (pred(trimmed)) return trimmed
+                remember(trimmed)
+                continue
+            }
+            val proc = process
+            val alive = proc != null && proc.isAlive
+            if (!alive) {
+                if (deadSince < 0L) deadSince = System.currentTimeMillis()
+                if (System.currentTimeMillis() - deadSince > 700L) {
+                    error("движок завершился")
+                }
+            }
         }
     }
 
     private fun failure(reason: String): String {
         val heard = ArrayList<String>()
         heard.addAll(recent)
-        val until = System.currentTimeMillis() + 400L
-        while (System.currentTimeMillis() < until && heard.size < 6) {
+        val until = System.currentTimeMillis() + 500L
+        while (System.currentTimeMillis() < until && heard.size < 12) {
             val line = lines.poll(80L, TimeUnit.MILLISECONDS) ?: continue
             val trimmed = line.trim()
-            if (trimmed.isNotEmpty()) {
-                heard.add(trimmed)
-            }
+            if (trimmed.isNotEmpty()) heard.add(trimmed)
         }
-        val code = runCatching { process?.exitValue() }.getOrNull()
+        val code = runCatching {
+            val proc = process
+            if (proc != null && !proc.isAlive) proc.exitValue() else null
+        }.getOrNull()
+        val interesting = heard.filter {
+            it.contains("ERROR", ignoreCase = true) ||
+                it.contains("Failed", ignoreCase = true) ||
+                it.contains("CANNOT", ignoreCase = true) ||
+                it.startsWith("info string")
+        }
+        val show = if (interesting.isNotEmpty()) interesting.takeLast(3) else heard.takeLast(2)
         val text = buildString {
             append(reason)
-            if (heard.isNotEmpty()) {
-                append(": ")
-                append(heard.joinToString(" | "))
-            }
             if (code != null) {
-                append(" (exit ")
+                append(" exit=")
                 append(code)
-                append(')')
+            }
+            if (show.isNotEmpty()) {
+                append(": ")
+                append(show.joinToString(" | "))
             }
         }
-        return if (text.length <= 180) text else text.take(177) + "..."
+        return if (text.length <= 240) text else text.take(237) + "..."
     }
 
     private fun destroyProcess() {
