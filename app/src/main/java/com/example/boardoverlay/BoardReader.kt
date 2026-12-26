@@ -129,6 +129,7 @@ class BoardReader(private val ctx: Context) {
             return null
         }
         cell.getPixels(pixA, 0, 32, 0, 0, 32, 32)
+        val bg = cornerColor(pixA)
         var best = Double.MAX_VALUE
         var bestName: String? = null
         for ((name, tmpl) in templates) {
@@ -137,24 +138,60 @@ class BoardReader(private val ctx: Context) {
             }
             tmpl.getPixels(pixB, 0, 32, 0, 0, 32, 32)
             var sum = 0L
+            var ink = 0
+            var hit = 0
             for (i in 0 until 32 * 32) {
+                val tb = pixB[i]
+                val alpha = (tb ushr 24) and 0xFF
+                if (alpha < 160) {
+                    continue
+                }
+                ink++
                 val ca = pixA[i]
-                val cb = pixB[i]
-                sum += abs(((ca shr 16) and 0xFF) - ((cb shr 16) and 0xFF))
-                sum += abs(((ca shr 8) and 0xFF) - ((cb shr 8) and 0xFF))
-                sum += abs((ca and 0xFF) - (cb and 0xFF))
+                val dr = abs(((ca shr 16) and 0xFF) - ((tb shr 16) and 0xFF))
+                val dg = abs(((ca shr 8) and 0xFF) - ((tb shr 8) and 0xFF))
+                val db = abs((ca and 0xFF) - (tb and 0xFF))
+                sum += dr + dg + db
+                val cbg = abs(((ca shr 16) and 0xFF) - ((bg shr 16) and 0xFF)) +
+                    abs(((ca shr 8) and 0xFF) - ((bg shr 8) and 0xFF)) +
+                    abs((ca and 0xFF) - (bg and 0xFF))
+                if (cbg > 70) {
+                    hit++
+                }
             }
-            val score = sum.toDouble() / (32.0 * 32.0 * 3.0)
+            if (ink < 40) {
+                continue
+            }
+            val color = sum.toDouble() / (ink * 3.0)
+            val cover = hit.toDouble() / ink
+            if (cover < 0.35) {
+                continue
+            }
+            val score = color + (1.0 - cover) * 20.0
             if (score < best) {
                 best = score
                 bestName = name
             }
         }
         val name = bestName ?: return null
-        if (best >= 28.0) {
+        if (best >= 42.0) {
             return null
         }
         return fenChar(name)
+    }
+
+    private fun cornerColor(px: IntArray): Int {
+        val idx = intArrayOf(0, 31, 31 * 32, 31 * 32 + 31)
+        var r = 0
+        var g = 0
+        var b = 0
+        for (i in idx) {
+            val c = px[i]
+            r += (c shr 16) and 0xFF
+            g += (c shr 8) and 0xFF
+            b += c and 0xFF
+        }
+        return (r / 4 shl 16) or (g / 4 shl 8) or (b / 4)
     }
 
     private fun fenChar(name: String): Char {

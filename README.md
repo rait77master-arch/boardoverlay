@@ -2,11 +2,9 @@
 
 Плавающее окно поверх любого экрана. Раз в 1.5 секунды снимает кадр, читает доску 8×8 по шаблонам фигур, отдаёт FEN в Stockfish и показывает лучший ход.
 
-## Перед сборкой положить свои файлы
+В сборке уже лежит официальный Stockfish 19 для Android arm64 (`app/src/main/assets/stockfish`, GPL-3.0) и 12 шаблонов фигур под светлый набор в духе Chess.com.
 
-- `app/src/main/assets/stockfish` — бинарь arm64, без расширения
-- `app/src/main/assets/pieces/wK.png` `wQ.png` `wR.png` `wB.png` `wN.png` `wP.png`
-- `app/src/main/assets/pieces/bK.png` `bQ.png` `bR.png` `bB.png` `bN.png` `bP.png` — 64×64
+Если фигуры на телефоне другие — замени PNG в `app/src/main/assets/pieces/` на свои 64×64 и пересобери.
 
 ## Сборка
 
