@@ -5,12 +5,14 @@ import java.io.BufferedReader
 import java.io.File
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
+import java.util.ArrayDeque
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
 class EngineBridge(private val ctx: Context) {
 
     private val lines = LinkedBlockingQueue<String>()
+    private val recent = ArrayDeque<String>()
     private val lock = Any()
 
     private var process: Process? = null
@@ -43,6 +45,7 @@ class EngineBridge(private val ctx: Context) {
                     process = proc
                     writer = OutputStreamWriter(proc.outputStream, Charsets.UTF_8)
                     lines.clear()
+                    recent.clear()
                     Thread {
                         try {
                             BufferedReader(InputStreamReader(proc.inputStream, Charsets.UTF_8)).use { reader ->
@@ -132,6 +135,14 @@ class EngineBridge(private val ctx: Context) {
         w.flush()
     }
 
+    private fun remember(line: String) {
+        if (line.isEmpty()) return
+        recent.addLast(line)
+        while (recent.size > 4) {
+            recent.removeFirst()
+        }
+    }
+
     private fun waitFor(pred: (String) -> Boolean, timeoutMs: Long): Boolean {
         return waitLine(pred, timeoutMs) != null
     }
@@ -147,13 +158,15 @@ class EngineBridge(private val ctx: Context) {
             val line = lines.poll(left.coerceAtMost(200L), TimeUnit.MILLISECONDS) ?: continue
             val trimmed = line.trim()
             if (pred(trimmed)) return trimmed
+            remember(trimmed)
         }
     }
 
     private fun failure(reason: String): String {
         val heard = ArrayList<String>()
+        heard.addAll(recent)
         val until = System.currentTimeMillis() + 400L
-        while (System.currentTimeMillis() < until && heard.size < 4) {
+        while (System.currentTimeMillis() < until && heard.size < 6) {
             val line = lines.poll(80L, TimeUnit.MILLISECONDS) ?: continue
             val trimmed = line.trim()
             if (trimmed.isNotEmpty()) {
@@ -173,7 +186,7 @@ class EngineBridge(private val ctx: Context) {
                 append(')')
             }
         }
-        return if (text.length <= 160) text else text.take(157) + "..."
+        return if (text.length <= 180) text else text.take(177) + "..."
     }
 
     private fun destroyProcess() {

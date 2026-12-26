@@ -38,7 +38,18 @@ jobs:
           export PATH="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
           rm -rf /tmp/sfsrc
           git clone --depth 1 --branch sf_17.1 https://github.com/official-stockfish/Stockfish.git /tmp/sfsrc
-          make -C /tmp/sfsrc/src -j2 build ARCH=armv8 COMP=ndk
+          python3 - << 'PY'
+          from pathlib import Path
+          p = Path("/tmp/sfsrc/src/memory.cpp")
+          t = p.read_text()
+          old = "#if defined(__linux__)\n    constexpr size_t alignment = 2 * 1024 * 1024;"
+          new = "#if defined(__linux__) && !defined(__ANDROID__)\n    constexpr size_t alignment = 2 * 1024 * 1024;"
+          if old not in t:
+              raise SystemExit("android alloc patch did not match")
+          p.write_text(t.replace(old, new, 1))
+          print("patched memory.cpp")
+          PY
+          make -C /tmp/sfsrc/src -j2 build ARCH=armv8 COMP=ndk LDFLAGS="-Wl,-z,max-page-size=16384"
           ls -lh /tmp/sfsrc/src/stockfish
           test "$(stat -c%s /tmp/sfsrc/src/stockfish)" -gt 10000000
           readelf -h /tmp/sfsrc/src/stockfish | grep -q 'Type:[[:space:]]*DYN'
