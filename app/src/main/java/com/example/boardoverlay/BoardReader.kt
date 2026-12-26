@@ -21,6 +21,60 @@ class BoardReader(private val ctx: Context) {
         return templates.isNotEmpty()
     }
 
+    fun autoCalibrate(bmp: Bitmap): String {
+        if (bmp.isRecycled || bmp.width < 80 || bmp.height < 80) {
+            return "нет кадра"
+        }
+        val targetW = 400
+        val scale = targetW.toFloat() / bmp.width.toFloat()
+        val sw = targetW
+        val sh = (bmp.height * scale).roundToInt().coerceAtLeast(1)
+        val small = Bitmap.createScaledBitmap(bmp, sw, sh, true)
+        val smallPx = IntArray(sw * sh)
+        small.getPixels(smallPx, 0, sw, 0, 0, sw, sh)
+        if (small !== bmp) {
+            small.recycle()
+        }
+        val coarse = search(smallPx, sw, sh, (sw * 0.065f).toInt().coerceAtLeast(14), (sw * 0.14f).toInt(), 3, 4)
+            ?: return "не вижу доску"
+        val baseLeft = (coarse.x / scale).roundToInt()
+        val baseTop = (coarse.y / scale).roundToInt()
+        val baseSq = (coarse.sq / scale).roundToInt().coerceAtLeast(8)
+        val pad = 24
+        val rl = (baseLeft - pad).coerceAtLeast(0)
+        val rt = (baseTop - pad).coerceAtLeast(0)
+        val rw = (baseSq * 8 + pad * 2).coerceAtMost(bmp.width - rl)
+        val rh = (baseSq * 8 + pad * 2).coerceAtMost(bmp.height - rt)
+        if (rw < baseSq * 8 || rh < baseSq * 8) {
+            save(baseLeft.toFloat(), baseTop.toFloat(), baseSq.toFloat())
+            return "доска найдена"
+        }
+        val region = IntArray(rw * rh)
+        bmp.getPixels(region, 0, rw, rl, rt, rw, rh)
+        val fine = search(
+            region,
+            rw,
+            rh,
+            (baseSq - 8).coerceAtLeast(8),
+            baseSq + 8,
+            2,
+            2,
+            (baseLeft - rl - 12).coerceAtLeast(0),
+            (baseTop - rt - 12).coerceAtLeast(0),
+            (baseLeft - rl + 12).coerceAtMost(rw - 8),
+            (baseTop - rt + 12).coerceAtMost(rh - 8)
+        )
+        val found = fine ?: coarse
+        val left = if (fine != null) rl + fine.x else baseLeft
+        val top = if (fine != null) rt + fine.y else baseTop
+        val sq = if (fine != null) fine.sq else baseSq
+        if (sq < 8) {
+            return "не вижу доску"
+        }
+        save(left.toFloat(), top.toFloat(), sq.toFloat())
+        return "доска найдена"
+    }
+
     fun read(bmp: Bitmap): String? {
         if (!calibrated() || !hasTemplates()) {
             return null
@@ -65,6 +119,154 @@ class BoardReader(private val ctx: Context) {
             }
         }
         return buildFen(grid)
+    }
+
+    private fun save(left: Float, top: Float, sq: Float) {
+        prefs.edit()
+            .putFloat("left", left)
+            .putFloat("top", top)
+            .putFloat("sq", sq)
+            .commit()
+    }
+
+    private data class Hit(val x: Int, val y: Int, val sq: Int, val score: Int)
+
+    private fun search(
+        px: IntArray,
+        width: Int,
+        height: Int,
+        minSq: Int,
+        maxSq: Int,
+        step: Int,
+        sqStep: Int,
+        minX: Int = 0,
+        minY: Int = 0,
+        maxX: Int = width,
+        maxY: Int = height
+    ): Hit? {
+        val sr = IntArray(64)
+        val sg = IntArray(64)
+        val sb = IntArray(64)
+        var best: Hit? = null
+        var sq = minSq
+        val sqHi = maxSq.coerceAtLeast(minSq)
+        while (sq <= sqHi) {
+            if (sq * 8 > width || sq * 8 > height) {
+                break
+            }
+            var y = minY
+            val yHi = (height - sq * 8).coerceAtMost(maxY)
+            while (y <= yHi) {
+                var x = minX
+                val xHi = (width - sq * 8).coerceAtMost(maxX)
+                while (x <= xHi) {
+                    val score = scoreBoard(px, width, height, x, y, sq, sr, sg, sb)
+                    if (score >= 80 && (best == null || score > best!!.score)) {
+                        best = Hit(x, y, sq, score)
+                    }
+                    x += step
+                }
+                y += step
+            }
+            sq += sqStep
+        }
+        return best
+    }
+
+    private fun scoreBoard(
+        px: IntArray,
+        width: Int,
+        height: Int,
+        left: Int,
+        top: Int,
+        sq: Int,
+        sr: IntArray,
+        sg: IntArray,
+        sb: IntArray
+    ): Int {
+        if (sq < 8 || left < 0 || top < 0) {
+            return 0
+        }
+        if (left + sq * 8 > width || top + sq * 8 > height) {
+            return 0
+        }
+        val inset = (sq * 0.22f).toInt().coerceAtLeast(1)
+        if (inset * 2 >= sq) {
+            return 0
+        }
+        var er = 0
+        var eg = 0
+        var eb = 0
+        var orr = 0
+        var og = 0
+        var ob = 0
+        for (rank in 0 until 8) {
+            for (file in 0 until 8) {
+                val x0 = left + file * sq
+                val y0 = top + rank * sq
+                var r = 0
+                var g = 0
+                var b = 0
+                var n = 0
+                val xs = intArrayOf(x0 + inset, x0 + sq - 1 - inset)
+                val ys = intArrayOf(y0 + inset, y0 + sq - 1 - inset)
+                for (yy in ys) {
+                    val row = yy * width
+                    for (xx in xs) {
+                        val c = px[row + xx]
+                        r += (c shr 16) and 0xFF
+                        g += (c shr 8) and 0xFF
+                        b += c and 0xFF
+                        n++
+                    }
+                }
+                val i = rank * 8 + file
+                sr[i] = r / n
+                sg[i] = g / n
+                sb[i] = b / n
+                if ((rank + file) and 1 == 0) {
+                    er += sr[i]
+                    eg += sg[i]
+                    eb += sb[i]
+                } else {
+                    orr += sr[i]
+                    og += sg[i]
+                    ob += sb[i]
+                }
+            }
+        }
+        val emr = er / 32
+        val emg = eg / 32
+        val emb = eb / 32
+        val omr = orr / 32
+        val omg = og / 32
+        val omb = ob / 32
+        val contrast = abs(emr - omr) + abs(emg - omg) + abs(emb - omb)
+        if (contrast < 55) {
+            return 0
+        }
+        var err = 0
+        var bad = 0
+        for (i in 0 until 64) {
+            val even = ((i / 8) + (i % 8)) and 1 == 0
+            val d = if (even) {
+                abs(sr[i] - emr) + abs(sg[i] - emg) + abs(sb[i] - emb)
+            } else {
+                abs(sr[i] - omr) + abs(sg[i] - omg) + abs(sb[i] - omb)
+            }
+            err += d
+            if (d > 100) {
+                bad++
+            }
+        }
+        if (bad > 8) {
+            return 0
+        }
+        val avg = err / 64
+        if (avg > 55) {
+            return 0
+        }
+        return contrast * 2 - avg
     }
 
     private fun loadTemplates(): List<Pair<String, Bitmap>> {

@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
@@ -71,11 +72,37 @@ class OverlayService : Service() {
         eng.start()
         engine = eng
 
-        val win = FloatingWindow(this)
+        val reader = BoardReader(this)
+        lateinit var win: FloatingWindow
+        win = FloatingWindow(this) {
+            val src = FrameHolder.last
+            if (src == null || src.isRecycled) {
+                win.update("нет кадра")
+                return@FloatingWindow
+            }
+            val copy = src.copy(Bitmap.Config.ARGB_8888, false)
+            if (copy == null) {
+                win.update("нет кадра")
+                return@FloatingWindow
+            }
+            win.update("скан…")
+            Thread {
+                val msg = try {
+                    reader.autoCalibrate(copy)
+                } catch (e: Exception) {
+                    "скан: " + (e.message ?: "ошибка")
+                }
+                copy.recycle()
+                win.update(msg)
+            }.apply {
+                isDaemon = true
+                name = "board-scan"
+                start()
+            }
+        }
         win.show()
         window = win
 
-        val reader = BoardReader(this)
         val cap = ScreenCaptureService(this, proj) { bmp ->
             val previous = FrameHolder.last
             FrameHolder.last = bmp

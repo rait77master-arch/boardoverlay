@@ -11,7 +11,10 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import kotlin.math.abs
 
-class FloatingWindow(private val ctx: Context) {
+class FloatingWindow(
+    private val ctx: Context,
+    private val onScan: () -> Unit
+) {
 
     private val wm = ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private var root: LinearLayout? = null
@@ -32,12 +35,10 @@ class FloatingWindow(private val ctx: Context) {
         text.text = "…"
         label = text
 
-        val gear = TextView(ctx)
-        gear.text = "⚙"
-        gear.setTextColor(Color.WHITE)
-        gear.textSize = 18f
-        gear.setBackgroundColor(Color.parseColor("#FF000000"))
-        gear.setPadding(dp(12), dp(6), dp(12), dp(6))
+        val scan = chip("Скан")
+        scan.setOnClickListener { onScan() }
+
+        val gear = chip("⚙")
         gear.setOnClickListener {
             val intent = Intent(ctx, CalibrationActivity::class.java)
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -45,6 +46,7 @@ class FloatingWindow(private val ctx: Context) {
         }
 
         layout.addView(text)
+        layout.addView(scan)
         layout.addView(gear)
 
         val params = WindowManager.LayoutParams(
@@ -82,7 +84,9 @@ class FloatingWindow(private val ctx: Context) {
                 }
                 MotionEvent.ACTION_UP -> {
                     val moved = abs(event.rawX - downRawX) > 8f || abs(event.rawY - downRawY) > 8f
-                    if (!moved && hit(gear, event.rawX, event.rawY)) {
+                    if (!moved && hit(scan, event.rawX, event.rawY)) {
+                        scan.performClick()
+                    } else if (!moved && hit(gear, event.rawX, event.rawY)) {
                         gear.performClick()
                     }
                     true
@@ -94,7 +98,8 @@ class FloatingWindow(private val ctx: Context) {
     }
 
     fun update(s: String) {
-        label?.text = s
+        val view = label ?: return
+        view.post { view.text = s }
     }
 
     fun remove() {
@@ -103,6 +108,16 @@ class FloatingWindow(private val ctx: Context) {
         root = null
         label = null
         lp = null
+    }
+
+    private fun chip(title: String): TextView {
+        val view = TextView(ctx)
+        view.text = title
+        view.setTextColor(Color.WHITE)
+        view.textSize = 16f
+        view.setBackgroundColor(Color.parseColor("#FF000000"))
+        view.setPadding(dp(12), dp(6), dp(12), dp(6))
+        return view
     }
 
     private fun hit(view: TextView, rawX: Float, rawY: Float): Boolean {
