@@ -59,23 +59,23 @@ class EngineBridge(private val ctx: Context) {
                         start()
                     }
                     send("uci")
-                    if (!waitFor({ it == "uciok" }, 5_000L)) {
-                        lastError = "таймаут uciok"
+                    if (!waitFor({ it == "uciok" }, 12_000L)) {
+                        lastError = failure("таймаут uciok")
                         destroyProcess()
                         return@synchronized
                     }
                     send("setoption name Threads value 2")
                     send("setoption name Hash value 16")
                     send("isready")
-                    if (!waitFor({ it == "readyok" }, 5_000L)) {
-                        lastError = "таймаут readyok"
+                    if (!waitFor({ it == "readyok" }, 12_000L)) {
+                        lastError = failure("таймаут readyok")
                         destroyProcess()
                         return@synchronized
                     }
                     lastError = null
                     readyFlag = true
                 } catch (e: Exception) {
-                    lastError = e.message ?: e.toString()
+                    lastError = failure(e.message ?: e.toString())
                     readyFlag = false
                     destroyProcess()
                 }
@@ -107,7 +107,7 @@ class EngineBridge(private val ctx: Context) {
                     if (mv.isNullOrBlank() || mv == "(none)") null else mv
                 }
             } catch (e: Exception) {
-                lastError = e.message ?: e.toString()
+                lastError = failure(e.message ?: e.toString())
                 readyFlag = false
                 null
             }
@@ -139,12 +139,41 @@ class EngineBridge(private val ctx: Context) {
     private fun waitLine(pred: (String) -> Boolean, timeoutMs: Long): String? {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (true) {
+            if (process?.isAlive == false && lines.isEmpty()) {
+                error(failure("движок завершился"))
+            }
             val left = deadline - System.currentTimeMillis()
             if (left <= 0L) return null
-            val line = lines.poll(left, TimeUnit.MILLISECONDS) ?: return null
+            val line = lines.poll(left.coerceAtMost(200L), TimeUnit.MILLISECONDS) ?: continue
             val trimmed = line.trim()
             if (pred(trimmed)) return trimmed
         }
+    }
+
+    private fun failure(reason: String): String {
+        val heard = ArrayList<String>()
+        val until = System.currentTimeMillis() + 400L
+        while (System.currentTimeMillis() < until && heard.size < 4) {
+            val line = lines.poll(80L, TimeUnit.MILLISECONDS) ?: continue
+            val trimmed = line.trim()
+            if (trimmed.isNotEmpty()) {
+                heard.add(trimmed)
+            }
+        }
+        val code = runCatching { process?.exitValue() }.getOrNull()
+        val text = buildString {
+            append(reason)
+            if (heard.isNotEmpty()) {
+                append(": ")
+                append(heard.joinToString(" | "))
+            }
+            if (code != null) {
+                append(" (exit ")
+                append(code)
+                append(')')
+            }
+        }
+        return if (text.length <= 160) text else text.take(157) + "..."
     }
 
     private fun destroyProcess() {
