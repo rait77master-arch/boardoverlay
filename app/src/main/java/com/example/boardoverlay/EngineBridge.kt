@@ -24,16 +24,22 @@ class EngineBridge(private val ctx: Context) {
             synchronized(lock) {
                 readyFlag = false
                 lastError = "запуск"
+                App.step(ctx, "loadLibrary start")
+                ensureLoaded()
                 if (loadError != null) {
                     lastError = "loadLibrary: $loadError"
+                    App.step(ctx, "loadLibrary fail $loadError")
                     readyFlag = false
                     Log.d(TAG, lastError!!)
                     return@synchronized
                 }
+                App.step(ctx, "loadLibrary ok")
+                App.step(ctx, "extract_net start")
                 val big = try {
                     netFile("nn-1c0000000000.nnue", 50_000_000L)
                 } catch (e: Exception) {
                     lastError = "нет сети: " + (e.message ?: e.toString())
+                    App.step(ctx, "extract_net fail big ${e.message}")
                     Log.d(TAG, lastError!!)
                     return@synchronized
                 }
@@ -41,17 +47,20 @@ class EngineBridge(private val ctx: Context) {
                     netFile("nn-37f18f62d772.nnue", 1_000_000L)
                 } catch (e: Exception) {
                     lastError = "нет малой сети: " + (e.message ?: e.toString())
+                    App.step(ctx, "extract_net fail small ${e.message}")
                     Log.d(TAG, lastError!!)
                     return@synchronized
                 }
+                App.step(ctx, "extract_net done big=${big.length()} small=${small.length()}")
                 try {
+                    App.step(ctx, "nativeInit start")
                     Log.d(TAG, "calling nativeInit")
-                    val rc = nativeInit()
+                    val rc = nativeInit(ctx.filesDir.absolutePath)
+                    App.step(ctx, "nativeInit rc=$rc")
                     Log.d(TAG, "nativeInit=$rc")
                     if (!rc) {
                         lastError = "nativeInit=false"
                         readyFlag = false
-                        Log.d(TAG, lastError!!)
                         return@synchronized
                     }
                     recent.clear()
@@ -60,22 +69,28 @@ class EngineBridge(private val ctx: Context) {
                         lastError = fail("таймаут uciok")
                         return@synchronized
                     }
+                    App.step(ctx, "uciok")
                     recent.clear()
-                    send("setoption name EvalFile value ${big.absolutePath}")
-                    send("setoption name EvalFileSmall value ${small.absolutePath}")
-                    send("setoption name Threads value 2")
                     send("setoption name Hash value 16")
+                    send("setoption name Threads value 2")
+                    send("setoption name EvalFile value ${big.absolutePath}")
+                    noteOptions("evalfile_big_set")
+                    send("setoption name EvalFileSmall value ${small.absolutePath}")
+                    noteOptions("evalfile_small_set")
+                    val t0 = System.currentTimeMillis()
                     send("isready")
-                    if (!waitFor({ it == "readyok" }, 30_000L)) {
+                    if (!waitFor({ it == "readyok" }, 60_000L)) {
                         lastError = fail("таймаут readyok")
                         return@synchronized
                     }
+                    App.step(ctx, "readyok ${System.currentTimeMillis() - t0}ms")
                     lastError = null
                     readyFlag = true
                     Log.d(TAG, "engine ready")
                 } catch (t: Throwable) {
                     lastError = "jni: ${t.javaClass.simpleName}: ${t.message}"
                     readyFlag = false
+                    App.step(ctx, lastError!!)
                     Log.d(TAG, lastError!!)
                 }
             }
@@ -89,6 +104,7 @@ class EngineBridge(private val ctx: Context) {
     fun bestMove(fen: String, depth: Int = 12): String? {
         synchronized(lock) {
             if (!readyFlag) return null
+            App.step(ctx, "bestMove start")
             return try {
                 recent.clear()
                 send("position fen $fen")
@@ -100,14 +116,18 @@ class EngineBridge(private val ctx: Context) {
                     } catch (_: Exception) {
                     }
                     waitLine({ it.startsWith("bestmove") }, 2_000L)
+                    App.step(ctx, "bestMove rc=null")
                     null
                 } else {
                     val mv = line.split(Regex("\\s+")).getOrNull(1)
-                    if (mv.isNullOrBlank() || mv == "(none)") null else mv
+                    val out = if (mv.isNullOrBlank() || mv == "(none)") null else mv
+                    App.step(ctx, "bestMove rc=${out ?: "null"}")
+                    out
                 }
             } catch (e: Exception) {
                 lastError = "jni: ${e.javaClass.simpleName}: ${e.message}"
                 readyFlag = false
+                App.step(ctx, "bestMove fail ${e.message}")
                 null
             }
         }
@@ -125,6 +145,30 @@ class EngineBridge(private val ctx: Context) {
             } catch (_: Exception) {
             }
         }
+    }
+
+    private fun noteOptions(tag: String) {
+        val heard = drain(400L)
+        val bad = heard.firstOrNull { it.contains("No such option", ignoreCase = true) }
+        if (bad != null) {
+            App.step(ctx, "$tag No such option: $bad")
+            Log.d(TAG, bad)
+        } else {
+            App.step(ctx, tag)
+        }
+    }
+
+    private fun drain(timeoutMs: Long): List<String> {
+        val out = ArrayList<String>()
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            val line = nativeRead()?.trim() ?: continue
+            if (line.isEmpty()) continue
+            Log.d(TAG, "< $line")
+            out.add(line)
+            remember(line)
+        }
+        return out
     }
 
     private fun netFile(name: String, minBytes: Long): File {
@@ -183,10 +227,11 @@ class EngineBridge(private val ctx: Context) {
                 append(recent.joinToString(" | "))
             }
         }
+        App.step(ctx, text)
         return text
     }
 
-    private external fun nativeInit(): Boolean
+    private external fun nativeInit(logDir: String): Boolean
     private external fun nativeSend(command: String)
     private external fun nativeRead(): String?
     private external fun nativeStop()
@@ -194,10 +239,13 @@ class EngineBridge(private val ctx: Context) {
     companion object {
         private const val TAG = "BoardOverlay"
         private var loadError: String? = null
+        private var loaded = false
 
-        init {
+        private fun ensureLoaded() {
+            if (loaded || loadError != null) return
             try {
                 System.loadLibrary("stockfish")
+                loaded = true
             } catch (e: UnsatisfiedLinkError) {
                 loadError = e.message
                 Log.d(TAG, "loadLibrary: $loadError")

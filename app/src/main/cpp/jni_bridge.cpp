@@ -4,6 +4,7 @@
 
 #include <atomic>
 #include <cerrno>
+#include <cstdio>
 #include <cstring>
 #include <exception>
 #include <iostream>
@@ -13,9 +14,10 @@
 
 #include <fcntl.h>
 #include <poll.h>
+#include <signal.h>
 #include <unistd.h>
+#include <unwind.h>
 #include <sys/socket.h>
-#include <sys/stat.h>
 
 #include "bitboard.h"
 #include "misc.h"
@@ -26,23 +28,144 @@
 namespace {
 
 constexpr char kTag[] = "BoardOverlay";
-constexpr char kCrash[] = "/data/user/0/com.example.boardoverlay/files/crash.txt";
 
 int g_writeFd = -1;
 int g_readFd = -1;
 std::mutex g_readMu;
 std::string g_pending;
 std::atomic<bool> g_running{false};
+std::atomic<bool> g_initialized{false};
 char g_arg0[] = "stockfish";
+char g_nativePath[512] = "/data/user/0/com.example.boardoverlay/files/native_steps.txt";
 
-void crash_note(const char* text) {
+struct IoBuf {
+    int inFd = -1;
+    int outFd = -1;
+    char inStorage[8192]{};
+    char outStorage[8192]{};
+};
+
+class PipeStreambuf : public std::streambuf {
+public:
+    explicit PipeStreambuf(IoBuf& io) : io(io) {
+        setg(io.inStorage, io.inStorage, io.inStorage);
+        setp(io.outStorage, io.outStorage + sizeof(io.outStorage));
+    }
+
+protected:
+    int_type overflow(int_type c) override {
+        if (sync() == -1) {
+            return traits_type::eof();
+        }
+        if (c != traits_type::eof()) {
+            *pptr() = traits_type::to_char_type(c);
+            pbump(1);
+        }
+        return c;
+    }
+
+    int sync() override {
+        const size_t n = static_cast<size_t>(pptr() - pbase());
+        if (n == 0) {
+            return 0;
+        }
+        const char* data = pbase();
+        size_t left = n;
+        while (left > 0) {
+            ssize_t w = write(io.outFd, data, left);
+            if (w < 0) {
+                if (errno == EINTR) {
+                    continue;
+                }
+                return -1;
+            }
+            data += w;
+            left -= static_cast<size_t>(w);
+        }
+        setp(io.outStorage, io.outStorage + sizeof(io.outStorage));
+        return 0;
+    }
+
+    int_type underflow() override {
+        if (gptr() < egptr()) {
+            return traits_type::to_int_type(*gptr());
+        }
+        ssize_t n = read(io.inFd, io.inStorage, sizeof(io.inStorage));
+        if (n <= 0) {
+            return traits_type::eof();
+        }
+        setg(io.inStorage, io.inStorage, io.inStorage + n);
+        return traits_type::to_int_type(*gptr());
+    }
+
+private:
+    IoBuf& io;
+};
+
+IoBuf g_io;
+PipeStreambuf* g_pipe = nullptr;
+
+void nstep(const char* text) {
     __android_log_print(ANDROID_LOG_DEBUG, kTag, "%s", text);
-    int fd = open(kCrash, O_WRONLY | O_CREAT | O_APPEND, 0644);
+    FILE* f = fopen(g_nativePath, "a");
+    if (f != nullptr) {
+        fprintf(f, "%s\n", text);
+        fflush(f);
+        fclose(f);
+    }
+}
+
+struct Trace {
+    int fd;
+    int n;
+};
+
+_Unwind_Reason_Code unwind_cb(_Unwind_Context* ctx, void* arg) {
+    auto* t = static_cast<Trace*>(arg);
+    if (t->fd < 0 || t->n > 32) {
+        return _URC_END_OF_STACK;
+    }
+    uintptr_t ip = _Unwind_GetIP(ctx);
+    char line[80];
+    int m = snprintf(line, sizeof(line), "  #%d %p\n", t->n, reinterpret_cast<void*>(ip));
+    if (m > 0) {
+        write(t->fd, line, static_cast<size_t>(m));
+    }
+    t->n++;
+    return _URC_NO_REASON;
+}
+
+void on_signal(int sig, siginfo_t* info, void*) {
+    int fd = open(g_nativePath, O_WRONLY | O_CREAT | O_APPEND, 0644);
+    char head[160];
+    int n = snprintf(
+        head,
+        sizeof(head),
+        "SIGNAL %d addr %p\n",
+        sig,
+        info != nullptr ? info->si_addr : nullptr
+    );
+    if (fd >= 0 && n > 0) {
+        write(fd, head, static_cast<size_t>(n));
+    }
+    Trace trace{fd, 0};
+    _Unwind_Backtrace(unwind_cb, &trace);
     if (fd >= 0) {
-        write(fd, text, strlen(text));
-        write(fd, "\n", 1);
         close(fd);
     }
+    _exit(sig == SIGABRT ? 134 : 139);
+}
+
+void install_signals() {
+    struct sigaction sa {};
+    sa.sa_sigaction = on_signal;
+    sa.sa_flags = SA_SIGINFO;
+    sigaction(SIGSEGV, &sa, nullptr);
+    sigaction(SIGABRT, &sa, nullptr);
+    sigaction(SIGBUS, &sa, nullptr);
+    sigaction(SIGILL, &sa, nullptr);
+    sigaction(SIGFPE, &sa, nullptr);
+    nstep("signal handlers installed");
 }
 
 void close_fd(int& fd) {
@@ -58,90 +181,86 @@ void engine_main() {
         char* argv_arr[2] = {g_arg0, nullptr};
         int argc = 1;
         std::string info = engine_info(true);
-        crash_note(("id name " + info).c_str());
-        crash_note("nnue=yes net=assets/nn-1c0000000000.nnue via EvalFile (embedding off)");
+        nstep(("id name " + info).c_str());
+        nstep("nnue=yes EvalFile=nn-1c0000000000.nnue EvalFileSmall=nn-37f18f62d772.nnue");
         Bitboards::init();
         Position::init();
-        crash_note("before UCI::loop");
+        nstep("before UCI::loop");
         UCIEngine uci(argc, argv_arr);
         Tune::init(uci.engine_options());
         uci.loop();
-        crash_note("after UCI::loop");
+        nstep("after UCI::loop");
     } catch (const std::exception& e) {
+        nstep("uci exception");
         __android_log_print(ANDROID_LOG_ERROR, kTag, "uci exception %s", e.what());
-        crash_note("uci exception");
     } catch (...) {
-        crash_note("uci exception");
+        nstep("uci exception");
     }
-    crash_note("jni: uci loop exited");
+    nstep("jni: uci loop exited");
     g_running = false;
 }
 
-jboolean nativeInit(JNIEnv*, jobject) {
-    crash_note("nativeInit entered");
+jboolean nativeInit(JNIEnv* env, jobject, jstring logDir) {
+    nstep("nativeInit entered");
+    if (g_initialized.load()) {
+        nstep("nativeInit already initialized");
+        return JNI_TRUE;
+    }
     try {
-        if (g_running.load()) {
-            crash_note("nativeInit already running");
-            return JNI_TRUE;
+        if (logDir != nullptr) {
+            const char* dir = env->GetStringUTFChars(logDir, nullptr);
+            if (dir != nullptr) {
+                snprintf(g_nativePath, sizeof(g_nativePath), "%s/native_steps.txt", dir);
+                env->ReleaseStringUTFChars(logDir, dir);
+            }
         }
         int input[2] = {-1, -1};
         int output[2] = {-1, -1};
         int rcIn = socketpair(AF_UNIX, SOCK_STREAM, 0, input);
         int rcOut = socketpair(AF_UNIX, SOCK_STREAM, 0, output);
-        __android_log_print(ANDROID_LOG_DEBUG, kTag, "socketpair rc %d %d errno %d", rcIn, rcOut, errno);
+        __android_log_print(ANDROID_LOG_DEBUG, kTag, "socketpair rc %d %d", rcIn, rcOut);
         if (rcIn != 0 || rcOut != 0) {
-            crash_note("jni: socketpair failed");
+            nstep("socketpair failed");
             close_fd(input[0]);
             close_fd(input[1]);
             close_fd(output[0]);
             close_fd(output[1]);
             return JNI_FALSE;
         }
-        int d0 = dup2(input[0], STDIN_FILENO);
-        int d1 = dup2(output[0], STDOUT_FILENO);
-        __android_log_print(ANDROID_LOG_DEBUG, kTag, "dup2 rc %d %d errno %d", d0, d1, errno);
-        if (d0 < 0 || d1 < 0) {
-            crash_note("jni: dup2 failed");
-            close_fd(input[0]);
-            close_fd(input[1]);
-            close_fd(output[0]);
-            close_fd(output[1]);
-            return JNI_FALSE;
+        g_io.inFd = input[0];
+        g_io.outFd = output[0];
+        if (g_pipe == nullptr) {
+            g_pipe = new PipeStreambuf(g_io);
         }
-        close_fd(input[0]);
-        close_fd(output[0]);
-        setvbuf(stdin, nullptr, _IONBF, 0);
-        setvbuf(stdout, nullptr, _IOLBF, 0);
-        std::ios::sync_with_stdio(true);
+        std::cin.rdbuf(g_pipe);
+        std::cout.rdbuf(g_pipe);
         std::cin.tie(nullptr);
         std::cout << std::unitbuf;
         {
             std::lock_guard<std::mutex> lock(g_readMu);
             g_pending.clear();
-            close_fd(g_writeFd);
-            close_fd(g_readFd);
             g_writeFd = input[1];
             g_readFd = output[1];
         }
         g_running = true;
+        g_initialized = true;
         std::thread(engine_main).detach();
-        crash_note("uci loop thread started");
+        nstep("uci loop thread started");
         return JNI_TRUE;
     } catch (...) {
-        crash_note("nativeInit exception");
-        g_running = false;
+        nstep("nativeInit exception");
         return JNI_FALSE;
     }
 }
 
 void nativeSend(JNIEnv* env, jobject, jstring command) {
     if (command == nullptr || g_writeFd < 0) {
-        crash_note("nativeSend dropped");
+        nstep("nativeSend dropped");
         return;
     }
     const char* chars = env->GetStringUTFChars(command, nullptr);
     if (chars == nullptr) {
-        crash_note("nativeSend null chars");
+        nstep("nativeSend null");
         return;
     }
     __android_log_print(ANDROID_LOG_DEBUG, kTag, "nativeSend %s", chars);
@@ -158,7 +277,7 @@ void nativeSend(JNIEnv* env, jobject, jstring command) {
             if (errno == EINTR) {
                 continue;
             }
-            crash_note("nativeSend write failed");
+            nstep("nativeSend write failed");
             return;
         }
         data += n;
@@ -200,7 +319,7 @@ jstring nativeRead(JNIEnv* env, jobject) {
 }
 
 void nativeStop(JNIEnv*, jobject) {
-    crash_note("nativeStop");
+    nstep("nativeStop");
     if (g_writeFd >= 0) {
         const char quit[] = "quit\n";
         write(g_writeFd, quit, sizeof(quit) - 1);
@@ -209,20 +328,17 @@ void nativeStop(JNIEnv*, jobject) {
 }
 
 JNINativeMethod kMethods[] = {
-    {"nativeInit", "()Z", reinterpret_cast<void*>(nativeInit)},
+    {"nativeInit", "(Ljava/lang/String;)Z", reinterpret_cast<void*>(nativeInit)},
     {"nativeSend", "(Ljava/lang/String;)V", reinterpret_cast<void*>(nativeSend)},
     {"nativeRead", "()Ljava/lang/String;", reinterpret_cast<void*>(nativeRead)},
     {"nativeStop", "()V", reinterpret_cast<void*>(nativeStop)},
 };
 
-__attribute__((constructor)) void so_ctor() {
-    crash_note("so ctor");
-}
-
 }  // namespace
 
 extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void*) {
     __android_log_print(ANDROID_LOG_DEBUG, "BoardOverlay", "JNI_OnLoad");
+    install_signals();
     JNIEnv* env = nullptr;
     if (vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK || env == nullptr) {
         __android_log_print(ANDROID_LOG_DEBUG, "BoardOverlay", "JNI_OnLoad GetEnv failed");

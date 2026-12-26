@@ -21,7 +21,11 @@ class OverlayService : Service() {
     private var projection: MediaProjection? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        App.step(this, "OverlayService.onStartCommand start")
         AppUpdater.check(this)
+        if (App.hasDump(this)) {
+            startActivity(Intent(this, CrashActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
         if (intent == null || !intent.hasExtra("code") || !intent.hasExtra("data")) {
             return START_NOT_STICKY
         }
