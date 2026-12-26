@@ -1,10 +1,9 @@
 package com.example.boardoverlay
 
 import android.content.Context
+import android.util.Log
 import java.io.BufferedReader
-import java.io.DataInputStream
 import java.io.File
-import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
@@ -49,22 +48,44 @@ class EngineBridge(private val ctx: Context) {
                     lastError = "нет малой сети: " + (e.message ?: e.toString())
                     return@synchronized
                 }
-                val path = File(ctx.applicationInfo.nativeLibraryDir, "libstockfish.so")
-                if (!path.exists()) {
-                    lastError = "нет libstockfish.so"
+                val bin = File(ctx.applicationInfo.nativeLibraryDir, "libstockfish.so")
+                val path = bin.absolutePath
+                val exists = bin.exists()
+                val length = if (exists) bin.length() else 0L
+                val executable = exists && bin.canExecute()
+                val probe = if (exists) readElf(bin) else null
+                val eType = probe?.eType ?: -1
+                val eEntry = probe?.eEntry ?: 0L
+                val interp = probe?.interp
+                Log.d(
+                    "BoardOverlay",
+                    "path=$path exists=$exists length=$length canExecute=$executable e_type=$eType e_entry=0x${eEntry.toString(16)} interp=${interp ?: "none"}"
+                )
+                if (!exists) {
+                    lastError = "not extracted: $path"
                     readyFlag = false
                     return@synchronized
                 }
-                val elf = elfError(path)
+                if (!executable) {
+                    lastError = "not executable: $path"
+                    readyFlag = false
+                    return@synchronized
+                }
+                if (interp.isNullOrEmpty()) {
+                    lastError = "no PT_INTERP"
+                    readyFlag = false
+                    return@synchronized
+                }
+                val elf = probe?.problem
                 if (elf != null) {
                     lastError = elf
                     readyFlag = false
                     return@synchronized
                 }
                 try {
-                    val proc = ProcessBuilder(path.absolutePath)
+                    val proc = ProcessBuilder(path)
                         .redirectErrorStream(true)
-                        .directory(path.parentFile)
+                        .directory(bin.parentFile)
                         .start()
                     process = proc
                     writer = OutputStreamWriter(proc.outputStream, Charsets.UTF_8)
@@ -157,35 +178,60 @@ class EngineBridge(private val ctx: Context) {
         }
     }
 
-    private fun elfError(file: File): String? {
+    private class ElfProbe(
+        val eType: Int,
+        val eEntry: Long,
+        val interp: String?,
+        val problem: String?
+    )
+
+    private fun readElf(file: File): ElfProbe {
         return try {
-            val raw = ByteArray(64)
-            DataInputStream(FileInputStream(file)).use { input ->
-                input.readFully(raw)
-            }
-            if (raw[0] != 0x7f.toByte() ||
+            val raw = file.readBytes()
+            if (raw.size < 64 ||
+                raw[0] != 0x7f.toByte() ||
                 raw[1] != 'E'.code.toByte() ||
                 raw[2] != 'L'.code.toByte() ||
                 raw[3] != 'F'.code.toByte()
             ) {
-                return "bad magic"
+                return ElfProbe(-1, 0L, null, "bad magic")
             }
             val buf = ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN)
             val eType = buf.getShort(16).toInt() and 0xFFFF
             val eMachine = buf.getShort(18).toInt() and 0xFFFF
             val eEntry = buf.getLong(24)
-            if (eType != 2 && eType != 3) {
-                return "bad e_type: $eType"
+            val phoff = buf.getLong(32)
+            val phentsize = buf.getShort(54).toInt() and 0xFFFF
+            val phnum = buf.getShort(56).toInt() and 0xFFFF
+            var interp: String? = null
+            if (phentsize > 0 && phoff >= 0L) {
+                for (i in 0 until phnum) {
+                    val off = phoff + i.toLong() * phentsize
+                    if (off < 0L || off + 40 > raw.size) break
+                    val at = off.toInt()
+                    val pType = buf.getInt(at)
+                    if (pType != 3) continue
+                    val pOffset = buf.getLong(at + 8)
+                    val pFilesz = buf.getLong(at + 32)
+                    if (pOffset < 0L || pFilesz <= 0L || pOffset + pFilesz > raw.size) break
+                    val start = pOffset.toInt()
+                    val end = (pOffset + pFilesz).toInt()
+                    val bytes = raw.copyOfRange(start, end)
+                    val zero = bytes.indexOf(0)
+                    val slice = if (zero >= 0) bytes.copyOf(zero) else bytes
+                    interp = slice.toString(Charsets.UTF_8)
+                    break
+                }
             }
-            if (eMachine != 183) {
-                return "wrong ABI: " + eMachine.toString(16)
+            val problem = when {
+                eType != 2 && eType != 3 -> "bad e_type: $eType"
+                eMachine != 183 -> "wrong ABI: " + eMachine.toString(16)
+                eEntry == 0L -> "shared library (entry=0), нужен PIE executable"
+                else -> null
             }
-            if (eEntry == 0L) {
-                return "shared library (entry=0), нужен PIE executable"
-            }
-            null
+            ElfProbe(eType, eEntry, interp, problem)
         } catch (e: Exception) {
-            e.message ?: "elf"
+            ElfProbe(-1, 0L, null, e.message ?: "elf")
         }
     }
 

@@ -67,6 +67,7 @@ jobs:
           test "$(stat -c%s /tmp/sfsrc/src/nn-1c0000000000.nnue)" -gt 50000000
           test "$(stat -c%s /tmp/sfsrc/src/nn-37f18f62d772.nnue)" -gt 1000000
           readelf -h /tmp/sfsrc/src/stockfish | grep -q 'Type:[[:space:]]*DYN'
+          readelf -l /tmp/sfsrc/src/stockfish | grep -q 'Requesting program interpreter'
           readelf -d /tmp/sfsrc/src/stockfish
           if readelf -d /tmp/sfsrc/src/stockfish | grep -E 'NEEDED.*libc\+\+|NEEDED.*libatomic'; then
             echo "engine still needs a library that is not on the device"
