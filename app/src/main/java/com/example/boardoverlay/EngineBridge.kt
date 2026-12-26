@@ -2,10 +2,14 @@ package com.example.boardoverlay
 
 import android.content.Context
 import java.io.BufferedReader
+import java.io.DataInputStream
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.ArrayDeque
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -48,6 +52,13 @@ class EngineBridge(private val ctx: Context) {
                 val path = File(ctx.applicationInfo.nativeLibraryDir, "libstockfish.so")
                 if (!path.exists()) {
                     lastError = "нет libstockfish.so"
+                    readyFlag = false
+                    return@synchronized
+                }
+                val elf = elfError(path)
+                if (elf != null) {
+                    lastError = elf
+                    readyFlag = false
                     return@synchronized
                 }
                 try {
@@ -75,7 +86,7 @@ class EngineBridge(private val ctx: Context) {
                         start()
                     }
                     send("uci")
-                    if (!waitFor({ it == "uciok" }, 15_000L)) {
+                    if (!waitFor({ it == "uciok" }, 5_000L)) {
                         lastError = failure("таймаут uciok")
                         destroyProcess()
                         return@synchronized
@@ -87,7 +98,7 @@ class EngineBridge(private val ctx: Context) {
                     send("setoption name Threads value 2")
                     send("setoption name Hash value 16")
                     send("isready")
-                    if (!waitFor({ it == "readyok" }, 30_000L)) {
+                    if (!waitFor({ it == "readyok" }, 5_000L)) {
                         lastError = failure("таймаут readyok")
                         destroyProcess()
                         return@synchronized
@@ -115,7 +126,7 @@ class EngineBridge(private val ctx: Context) {
                 recent.clear()
                 send("position fen $fen")
                 send("go depth $depth")
-                val line = waitLine({ it.startsWith("bestmove") }, 20_000L)
+                val line = waitLine({ it.startsWith("bestmove") }, 15_000L)
                 if (line == null) {
                     try {
                         send("stop")
@@ -143,6 +154,38 @@ class EngineBridge(private val ctx: Context) {
             } catch (_: Exception) {
             }
             destroyProcess()
+        }
+    }
+
+    private fun elfError(file: File): String? {
+        return try {
+            val raw = ByteArray(64)
+            DataInputStream(FileInputStream(file)).use { input ->
+                input.readFully(raw)
+            }
+            if (raw[0] != 0x7f.toByte() ||
+                raw[1] != 'E'.code.toByte() ||
+                raw[2] != 'L'.code.toByte() ||
+                raw[3] != 'F'.code.toByte()
+            ) {
+                return "bad magic"
+            }
+            val buf = ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN)
+            val eType = buf.getShort(16).toInt() and 0xFFFF
+            val eMachine = buf.getShort(18).toInt() and 0xFFFF
+            val eEntry = buf.getLong(24)
+            if (eType != 2 && eType != 3) {
+                return "bad e_type: $eType"
+            }
+            if (eMachine != 183) {
+                return "wrong ABI: " + eMachine.toString(16)
+            }
+            if (eEntry == 0L) {
+                return "shared library (entry=0), нужен PIE executable"
+            }
+            null
+        } catch (e: Exception) {
+            e.message ?: "elf"
         }
     }
 
@@ -221,6 +264,10 @@ class EngineBridge(private val ctx: Context) {
             val proc = process
             if (proc != null && !proc.isAlive) proc.exitValue() else null
         }.getOrNull()
+        val dump = heard.joinToString("\n")
+        if (code != null && code != 0) {
+            return "exit=$code: " + dump.take(200)
+        }
         val interesting = heard.filter {
             it.contains("ERROR", ignoreCase = true) ||
                 it.contains("Failed", ignoreCase = true) ||
@@ -230,10 +277,6 @@ class EngineBridge(private val ctx: Context) {
         val show = if (interesting.isNotEmpty()) interesting.takeLast(3) else heard.takeLast(2)
         val text = buildString {
             append(reason)
-            if (code != null) {
-                append(" exit=")
-                append(code)
-            }
             if (show.isNotEmpty()) {
                 append(": ")
                 append(show.joinToString(" | "))
