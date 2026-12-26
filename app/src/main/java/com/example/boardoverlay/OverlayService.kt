@@ -83,6 +83,8 @@ class OverlayService : Service() {
                 "⚙ калибровка"
             } else if (!reader.hasTemplates()) {
                 "нет шаблонов"
+            } else if (!eng.ready()) {
+                eng.status
             } else {
                 val fen = reader.read(bmp)
                 fen?.let { eng.bestMove(it) ?: "—" } ?: "пусто"
