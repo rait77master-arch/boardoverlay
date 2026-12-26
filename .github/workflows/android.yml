@@ -68,6 +68,7 @@ jobs:
           p.write_text(t[:pre] + replacement + t[end:])
           print("patched memory.cpp")
           PY
+          (cd app/src/main/cpp/stockfish/src && sh ../scripts/net.sh)
           mkdir -p app/src/main/assets
           cp app/src/main/cpp/stockfish/src/nn-1c0000000000.nnue app/src/main/cpp/stockfish/src/nn-37f18f62d772.nnue app/src/main/assets/
           echo "sdk.dir=$SDK" > local.properties
