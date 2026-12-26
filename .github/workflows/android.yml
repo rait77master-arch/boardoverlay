@@ -71,6 +71,7 @@ jobs:
           (cd app/src/main/cpp/stockfish/src && sh ../scripts/net.sh)
           mkdir -p app/src/main/assets
           cp app/src/main/cpp/stockfish/src/nn-1c0000000000.nnue app/src/main/cpp/stockfish/src/nn-37f18f62d772.nnue app/src/main/assets/
+          rm -rf app/src/main/jniLibs
           echo "sdk.dir=$SDK" > local.properties
           chmod +x ./gradlew
           ./gradlew assembleDebug --no-daemon --stacktrace
