@@ -71,6 +71,7 @@ jobs:
           (cd app/src/main/cpp/stockfish/src && sh ../scripts/net.sh)
           mkdir -p app/src/main/assets
           cp app/src/main/cpp/stockfish/src/nn-1c0000000000.nnue app/src/main/cpp/stockfish/src/nn-37f18f62d772.nnue app/src/main/assets/
+          rm -f app/src/main/assets/stockfish
           rm -rf app/src/main/jniLibs
           echo "sdk.dir=$SDK" > local.properties
           chmod +x ./gradlew
@@ -78,6 +79,8 @@ jobs:
           APK=app/build/outputs/apk/debug/app-debug.apk
           unzip -l "$APK" | grep libstockfish
           unzip -l "$APK" | grep -E 'nn-1c0000000000.nnue|nn-37f18f62d772.nnue'
+          echo "LARGEST"
+          unzip -l "$APK" | sort -k1 -n | tail -n 15
           ls -lh "$APK"
           sed -n 's/.*versionCode = \([0-9][0-9]*\).*/\1/p' app/build.gradle.kts | head -1 > version.txt
           test -s version.txt

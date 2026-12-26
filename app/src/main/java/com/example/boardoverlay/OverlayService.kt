@@ -11,6 +11,7 @@ import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.IBinder
+import java.io.File
 
 class OverlayService : Service() {
 
@@ -69,6 +70,11 @@ class OverlayService : Service() {
         val proj = projectionManager.getMediaProjection(code, data)
         projection = proj
 
+        try {
+            File(filesDir, "crash.txt").appendText("start engine\n")
+        } catch (_: Exception) {
+        }
+
         val eng = EngineBridge(this)
         eng.start()
         engine = eng
@@ -102,19 +108,21 @@ class OverlayService : Service() {
             }
         }
         win.show()
-        win.update("запуск")
+        win.update("engine: init...")
         window = win
 
         val cap = ScreenCaptureService(this, proj) { bmp ->
             val previous = FrameHolder.last
             FrameHolder.last = bmp
             val err = eng.lastError
-            val text = if (!reader.calibrated()) {
+            val text = if (err != null && err != "запуск") {
+                err
+            } else if (!eng.ready()) {
+                "engine: init..."
+            } else if (!reader.calibrated()) {
                 "⚙ калибровка"
             } else if (!reader.hasTemplates()) {
                 "нет шаблонов"
-            } else if (!eng.ready()) {
-                "нет движка: " + (err ?: "не запущен")
             } else {
                 val fen = reader.read(bmp)
                 fen?.let { eng.bestMove(it) ?: "—" } ?: "пусто"

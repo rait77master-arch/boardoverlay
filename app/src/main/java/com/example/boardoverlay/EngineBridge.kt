@@ -45,7 +45,10 @@ class EngineBridge(private val ctx: Context) {
                     return@synchronized
                 }
                 try {
-                    if (!nativeInit()) {
+                    Log.d(TAG, "calling nativeInit")
+                    val rc = nativeInit()
+                    Log.d(TAG, "nativeInit=$rc")
+                    if (!rc) {
                         lastError = "nativeInit=false"
                         readyFlag = false
                         Log.d(TAG, lastError!!)
@@ -197,8 +200,10 @@ class EngineBridge(private val ctx: Context) {
                 System.loadLibrary("stockfish")
             } catch (e: UnsatisfiedLinkError) {
                 loadError = e.message
+                Log.d(TAG, "loadLibrary: $loadError")
             } catch (e: Throwable) {
                 loadError = "${e.javaClass.simpleName}: ${e.message}"
+                Log.d(TAG, "loadLibrary: $loadError")
             }
         }
     }
