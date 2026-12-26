@@ -11,8 +11,8 @@ android {
         applicationId = "com.example.boardoverlay"
         minSdk = 26
         targetSdk = 34
-        versionCode = 4
-        versionName = "1.3"
+        versionCode = 5
+        versionName = "1.4"
         ndk {
             abiFilters += listOf("arm64-v8a")
         }
@@ -30,11 +30,18 @@ android {
     packaging {
         jniLibs {
             useLegacyPackaging = true
+            keepDebugSymbols += "**/*.so"
         }
         resources {
             excludes += "META-INF/**"
             excludes += "**/*.kotlin_metadata"
         }
+    }
+}
+
+tasks.configureEach {
+    if (name.contains("strip", ignoreCase = true)) {
+        enabled = false
     }
 }
 
