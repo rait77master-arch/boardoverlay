@@ -11,10 +11,16 @@ android {
         applicationId = "com.example.boardoverlay"
         minSdk = 26
         targetSdk = 34
-        versionCode = 11
-        versionName = "1.10"
+        versionCode = 12
+        versionName = "1.11"
         ndk {
             abiFilters += listOf("arm64-v8a")
+        }
+        externalNativeBuild {
+            cmake {
+                cppFlags("-O2", "-DNDEBUG", "-fPIE", "-fPIC")
+                arguments("-DANDROID_STL=c++_static")
+            }
         }
     }
 
@@ -31,21 +37,20 @@ android {
         buildConfig = true
     }
 
-    packaging {
-        jniLibs {
-            useLegacyPackaging = true
-            keepDebugSymbols += "**/*.so"
+    ndkVersion = "26.1.10909125"
+
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
         }
+    }
+
+    packaging {
         resources {
             excludes += "META-INF/**"
             excludes += "**/*.kotlin_metadata"
         }
-    }
-}
-
-tasks.configureEach {
-    if (name.contains("strip", ignoreCase = true)) {
-        enabled = false
     }
 }
 

@@ -19,6 +19,16 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            app/.cxx
+          key: sf-jni-${{ hashFiles('app/src/main/cpp/CMakeLists.txt', 'app/src/main/cpp/jni_bridge.cpp', 'app/build.gradle.kts') }}
+          restore-keys: |
+            sf-jni-
+
       - name: Assemble debug APK
         run: |
           set -eux
@@ -28,73 +38,44 @@ jobs:
             SM="$(find "$SDK/cmdline-tools" -type f -name sdkmanager | head -n 1)"
           fi
           yes | "$SM" --licenses >/dev/null || true
-          "$SM" "platforms;android-34" "build-tools;34.0.0" "build-tools;35.0.0"
+          "$SM" "platforms;android-34" "build-tools;34.0.0" "cmake;3.22.1" "ndk;26.1.10909125"
           mkdir -p "$HOME/.android"
           cp signing/debug.keystore "$HOME/.android/debug.keystore"
-          curl -fsSL -o /tmp/ndk.zip https://dl.google.com/android/repository/android-ndk-r26b-linux.zip
-          rm -rf /tmp/android-ndk-r26b
-          unzip -q /tmp/ndk.zip -d /tmp
-          NDK=/tmp/android-ndk-r26b
-          export PATH="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
-          rm -rf /tmp/sfsrc
-          git clone --depth 1 --branch sf_17.1 https://github.com/official-stockfish/Stockfish.git /tmp/sfsrc
+          rm -rf app/src/main/cpp/stockfish
+          git clone --depth 1 --branch sf_17.1 https://github.com/official-stockfish/Stockfish.git app/src/main/cpp/stockfish
           python3 - << 'PY'
           from pathlib import Path
-          p = Path("/tmp/sfsrc/src/memory.cpp")
+          p = Path("app/src/main/cpp/stockfish/src/memory.cpp")
           t = p.read_text()
-          old = "#if defined(__linux__)\n    constexpr size_t alignment = 2 * 1024 * 1024;"
-          new = "#if defined(__linux__) && !defined(__ANDROID__)\n    constexpr size_t alignment = 2 * 1024 * 1024;"
-          if old not in t:
+          needle = "constexpr size_t alignment = 2 * 1024 * 1024;  // 2MB page size assumed"
+          idx = t.find(needle)
+          if idx < 0:
               raise SystemExit("android alloc patch did not match")
-          p.write_text(t.replace(old, new, 1))
-          m = Path("/tmp/sfsrc/src/Makefile")
-          mt = m.read_text()
-          oldld = "LDFLAGS += -static-libstdc++ -pie -lm -latomic"
-          newld = "LDFLAGS += -static-libstdc++ -pie -lm -latomic -Wl,-z,max-page-size=16384"
-          if oldld not in mt:
-              raise SystemExit("ldflags patch did not match")
-          mt = mt.replace(oldld, newld, 1)
-          oldcxx = "CXXFLAGS += -stdlib=libc++ -fPIE"
-          newcxx = "CXXFLAGS += -stdlib=libc++ -fPIE -DNNUE_EMBEDDING_OFF"
-          if oldcxx not in mt:
-              raise SystemExit("cxxflags patch did not match")
-          m.write_text(mt.replace(oldcxx, newcxx, 1))
-          print("patched memory.cpp and Makefile")
+          pre = t.rfind("#if defined(__linux__)", 0, idx)
+          post = t.find("return mem;", idx)
+          if pre < 0 or post < 0:
+              raise SystemExit("android alloc patch bounds missing")
+          end = post + len("return mem;")
+          replacement = """constexpr size_t alignment = 4096;
+              size_t size = ((allocSize + alignment - 1) / alignment) * alignment;
+              void*  mem  = std_aligned_alloc(alignment, size);
+              if (!mem)
+                  return nullptr;
+              #if defined(MADV_HUGEPAGE)
+              madvise(mem, size, MADV_HUGEPAGE);
+              #endif
+              return mem;"""
+          p.write_text(t[:pre] + replacement + t[end:])
+          print("patched memory.cpp")
           PY
-          make -C /tmp/sfsrc/src -j2 build ARCH=armv8 COMP=ndk
-          ls -lh /tmp/sfsrc/src/stockfish /tmp/sfsrc/src/nn-*.nnue
-          test "$(stat -c%s /tmp/sfsrc/src/stockfish)" -gt 500000
-          test "$(stat -c%s /tmp/sfsrc/src/nn-1c0000000000.nnue)" -gt 50000000
-          test "$(stat -c%s /tmp/sfsrc/src/nn-37f18f62d772.nnue)" -gt 1000000
-          readelf -h /tmp/sfsrc/src/stockfish | grep -q 'Type:[[:space:]]*DYN'
-          readelf -l /tmp/sfsrc/src/stockfish | grep -q 'Requesting program interpreter'
-          readelf -d /tmp/sfsrc/src/stockfish
-          if readelf -d /tmp/sfsrc/src/stockfish | grep -E 'NEEDED.*libc\+\+|NEEDED.*libatomic'; then
-            echo "engine still needs a library that is not on the device"
-            exit 1
-          fi
-          mkdir -p app/src/main/jniLibs/arm64-v8a app/src/main/assets
-          cp /tmp/sfsrc/src/stockfish app/src/main/jniLibs/arm64-v8a/libstockfish.so
-          chmod 755 app/src/main/jniLibs/arm64-v8a/libstockfish.so
-          cp /tmp/sfsrc/src/nn-1c0000000000.nnue /tmp/sfsrc/src/nn-37f18f62d772.nnue app/src/main/assets/
+          mkdir -p app/src/main/assets
+          cp app/src/main/cpp/stockfish/src/nn-1c0000000000.nnue app/src/main/cpp/stockfish/src/nn-37f18f62d772.nnue app/src/main/assets/
           echo "sdk.dir=$SDK" > local.properties
           chmod +x ./gradlew
           ./gradlew assembleDebug --no-daemon --stacktrace
           APK=app/build/outputs/apk/debug/app-debug.apk
-          if ! unzip -l "$APK" | grep -q libstockfish.so; then
-            echo "Gradle skipped the engine, injecting it compressed"
-            rm -rf /tmp/libadd
-            mkdir -p /tmp/libadd/lib/arm64-v8a
-            cp app/src/main/jniLibs/arm64-v8a/libstockfish.so /tmp/libadd/lib/arm64-v8a/
-            chmod 755 /tmp/libadd/lib/arm64-v8a/libstockfish.so
-            (cd /tmp/libadd && zip -9 -r "$OLDPWD/$APK" lib/arm64-v8a/libstockfish.so)
-            BT="$SDK/build-tools/35.0.0"
-            "$BT/zipalign" -f -p 4 "$APK" /tmp/app-aligned.apk
-            "$BT/apksigner" sign --ks "$HOME/.android/debug.keystore" --ks-pass pass:android --key-pass pass:android /tmp/app-aligned.apk
-            "$BT/apksigner" verify --verbose /tmp/app-aligned.apk
-            mv /tmp/app-aligned.apk "$APK"
-          fi
-          unzip -l "$APK" | grep -E 'libstockfish.so|nn-1c0000000000.nnue|nn-37f18f62d772.nnue'
+          unzip -l "$APK" | grep libstockfish
+          unzip -l "$APK" | grep -E 'nn-1c0000000000.nnue|nn-37f18f62d772.nnue'
           ls -lh "$APK"
           sed -n 's/.*versionCode = \([0-9][0-9]*\).*/\1/p' app/build.gradle.kts | head -1 > version.txt
           test -s version.txt
