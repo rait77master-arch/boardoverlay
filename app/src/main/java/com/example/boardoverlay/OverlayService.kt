@@ -17,6 +17,7 @@ class OverlayService : Service() {
     private var capture: ScreenCaptureService? = null
     private var engine: EngineBridge? = null
     private var window: FloatingWindow? = null
+    private var ghost: GhostBoard? = null
     private var projection: MediaProjection? = null
 
     private val loopLock = Any()
@@ -184,6 +185,10 @@ class OverlayService : Service() {
             ply.clear()
             ours = null
         }
+        ghost?.remove()
+        val board = GhostBoard(this)
+        board.show()
+        ghost = board
         val eng = EngineBridge(this)
         eng.start()
         engine = eng
@@ -192,11 +197,14 @@ class OverlayService : Service() {
             ctx = this,
             onOpponent = { text -> onOpponentMove(text, eng, win) },
             onReset = { resetGame(eng, win) },
-            onSide = { resetGame(eng, win) }
+            onSide = { resetGame(eng, win) },
+            onAlign = { board.toggleAlign() }
         )
         win.show()
+        win.bringToFront()
         win.update("engine: init...")
         window = win
+        refreshGhost()
         awaitEngine(eng, win)
     }
 
@@ -257,6 +265,7 @@ class OverlayService : Service() {
             ours = null
         }
         win.clearMove()
+        refreshGhost()
         if (eng.ready()) {
             compute(eng, win)
         } else {
@@ -317,6 +326,7 @@ class OverlayService : Service() {
         }
         if (!ourTurn) {
             win.update("ход соперника")
+            refreshGhost()
             return
         }
         win.update("думаю…")
@@ -331,6 +341,20 @@ class OverlayService : Service() {
         }
         if (stale) return
         win.update(if (mv.isNullOrBlank()) "нет хода" else BoardMath.formatMove(mv))
+        refreshGhost()
+    }
+
+    private fun refreshGhost() {
+        val board = ghost ?: return
+        val moves: List<String>
+        val move: String?
+        val white: Boolean
+        synchronized(gameLock) {
+            moves = ply.toList()
+            move = ours
+            white = playWhite()
+        }
+        board.showPosition(BoardMath.replay(moves), white, move)
     }
 
     private fun playWhite(): Boolean {
@@ -342,6 +366,7 @@ class OverlayService : Service() {
         capture?.stop()
         engine?.stop()
         window?.remove()
+        ghost?.remove()
         runCatching { projection?.stop() }
         super.onDestroy()
     }

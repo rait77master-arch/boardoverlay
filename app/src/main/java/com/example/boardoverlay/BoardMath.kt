@@ -292,6 +292,67 @@ object BoardMath {
         return if (letterPromo != null) "$from$to$letterPromo" else "$from$to"
     }
 
+    fun replay(moves: List<String>): Array<CharArray> {
+        val back = "rnbqkbnr"
+        val front = "RNBQKBNR"
+        val grid = Array(8) { rank ->
+            CharArray(8) { file ->
+                when (rank) {
+                    0 -> back[file]
+                    1 -> 'p'
+                    6 -> 'P'
+                    7 -> front[file]
+                    else -> ' '
+                }
+            }
+        }
+        for (uci in moves) {
+            applyUci(grid, uci)
+        }
+        return grid
+    }
+
+    fun applyUci(grid: Array<CharArray>, uci: String) {
+        if (uci.length < 4) return
+        val from = squareIndex(uci[0], uci[1]) ?: return
+        val to = squareIndex(uci[2], uci[3]) ?: return
+        val piece = grid[from.first][from.second]
+        if (piece == ' ') return
+        val white = piece.isUpperCase()
+        val fileDelta = to.second - from.second
+        if ((piece == 'K' || piece == 'k') && abs(fileDelta) == 2) {
+            grid[from.first][from.second] = ' '
+            grid[to.first][to.second] = piece
+            val rookFrom = if (fileDelta > 0) 7 else 0
+            val rookTo = if (fileDelta > 0) 5 else 3
+            val rook = grid[from.first][rookFrom]
+            grid[from.first][rookFrom] = ' '
+            if (rook == 'R' || rook == 'r') {
+                grid[from.first][rookTo] = rook
+            }
+            return
+        }
+        if ((piece == 'P' || piece == 'p') && from.second != to.second && grid[to.first][to.second] == ' ') {
+            grid[from.first][to.second] = ' '
+        }
+        var placed = piece
+        if (uci.length >= 5 && (piece == 'P' || piece == 'p')) {
+            val letter = when (uci[4].lowercaseChar()) {
+                'r' -> 'R'
+                'b' -> 'B'
+                'n' -> 'N'
+                else -> 'Q'
+            }
+            placed = if (white) letter else letter.lowercaseChar()
+        }
+        grid[from.first][from.second] = ' '
+        grid[to.first][to.second] = placed
+    }
+
+    fun screenCell(file: Int, rank: Int, playWhite: Boolean): Pair<Int, Int> {
+        return if (playWhite) file to rank else (7 - file) to (7 - rank)
+    }
+
     fun screenSquares(uci: String, playWhite: Boolean): Pair<Pair<Int, Int>, Pair<Int, Int>>? {
         if (uci.length < 4) return null
         val from = chessSquare(uci[0], uci[1]) ?: return null
@@ -311,13 +372,14 @@ object BoardMath {
     }
 
     private fun screenOf(square: Pair<Int, Int>, playWhite: Boolean): Pair<Int, Int> {
-        val file = square.first
-        val row = square.second
-        return if (playWhite) {
-            file to row
-        } else {
-            (7 - file) to (7 - row)
-        }
+        return screenCell(square.first, square.second, playWhite)
+    }
+
+    private fun squareIndex(fileCh: Char, rankCh: Char): Pair<Int, Int>? {
+        val file = fileCh - 'a'
+        val row = '8' - rankCh
+        if (file !in 0..7 || row !in 0..7) return null
+        return row to file
     }
 
     private fun castleOk(token: String): Boolean {

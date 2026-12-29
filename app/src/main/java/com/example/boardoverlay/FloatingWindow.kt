@@ -29,7 +29,8 @@ class FloatingWindow(
     private val onScan: () -> Unit = {},
     private val onOpponent: ((String) -> Unit)? = null,
     private val onReset: (() -> Unit)? = null,
-    private val onSide: (() -> Unit)? = null
+    private val onSide: (() -> Unit)? = null,
+    private val onAlign: (() -> Boolean)? = null
 ) {
 
     class Arrow(val x1: Float, val y1: Float, val x2: Float, val y2: Float)
@@ -173,6 +174,7 @@ class FloatingWindow(
         label = text
 
         val gear = chip("⚙")
+        val place = chip("Доска")
         val side = chip(sideLabel())
         val reset = chip("Новая")
         side.visibility = View.GONE
@@ -185,6 +187,10 @@ class FloatingWindow(
             onSide?.invoke()
         }
         reset.setOnClickListener { onReset?.invoke() }
+        place.setOnClickListener {
+            val editing = onAlign?.invoke() == true
+            place.text = if (editing) "Готово" else "Доска"
+        }
         gear.setOnClickListener {
             menu = !menu
             val vis = if (menu) View.VISIBLE else View.GONE
@@ -192,6 +198,7 @@ class FloatingWindow(
             reset.visibility = vis
         }
         row1.addView(text)
+        row1.addView(place)
         row1.addView(gear)
         row1.addView(side)
         row1.addView(reset)
@@ -261,6 +268,13 @@ class FloatingWindow(
             }
         }
         runCatching { wm.addView(layout, params) }
+    }
+
+    fun bringToFront() {
+        val view = root ?: return
+        val params = lp ?: return
+        runCatching { wm.removeView(view) }
+        runCatching { wm.addView(view, params) }
     }
 
     private fun submitMove(text: String, field: View) {
