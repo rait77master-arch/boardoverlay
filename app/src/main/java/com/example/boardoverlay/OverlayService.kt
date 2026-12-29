@@ -100,53 +100,7 @@ class OverlayService : Service() {
         engine = eng
 
         val reader = BoardReader(this)
-        lateinit var win: FloatingWindow
-        win = FloatingWindow(
-            this,
-            onScan = {
-            val src = FrameHolder.last
-            if (src == null || src.isRecycled) {
-                win.setState(FloatingWindow.State.ERROR)
-                win.update("нет кадра")
-                return@FloatingWindow
-            }
-            val copy = src.copy(Bitmap.Config.ARGB_8888, false)
-            if (copy == null) {
-                win.setState(FloatingWindow.State.ERROR)
-                win.update("нет кадра")
-                return@FloatingWindow
-            }
-            win.setState(FloatingWindow.State.THINKING)
-            Thread {
-                val msg = try {
-                    reader.autoCalibrate(copy)
-                } catch (e: Exception) {
-                    "скан: " + (e.message ?: "ошибка")
-                }
-                copy.recycle()
-                if (msg.startsWith("доска найдена")) {
-                    val latest = FrameHolder.last
-                    if (latest != null && !latest.isRecycled) {
-                        val fresh = latest.copy(Bitmap.Config.ARGB_8888, false)
-                        if (fresh != null) {
-                            submitFrame(fresh)
-                        }
-                    }
-                    win.setState(FloatingWindow.State.THINKING)
-                } else if (msg.startsWith("не вижу")) {
-                    win.setState(FloatingWindow.State.NO_CALIBRATION)
-                    win.update(msg)
-                } else {
-                    win.setState(FloatingWindow.State.ERROR)
-                    win.update(msg)
-                }
-            }.apply {
-                isDaemon = true
-                name = "board-scan"
-                start()
-            }
-        }
-        )
+        val win = FloatingWindow(this)
         win.show()
         win.setState(FloatingWindow.State.NO_ENGINE)
         window = win
@@ -257,12 +211,22 @@ class OverlayService : Service() {
             publish(id, err, win, FloatingWindow.State.ERROR)
             return
         }
-        if (!eng.ready()) {
-            publish(id, "Scan", win, FloatingWindow.State.NO_ENGINE)
-            return
-        }
         if (!reader.calibrated()) {
-            publish(id, "калибровка", win, FloatingWindow.State.NO_CALIBRATION)
+            if (isCurrent(id)) {
+                win.setState(FloatingWindow.State.THINKING)
+            }
+            val found = try {
+                reader.autoCalibrate(frame).startsWith("доска найдена")
+            } catch (_: Exception) {
+                false
+            }
+            if (!found || !reader.calibrated()) {
+                publish(id, "не вижу доску", win, FloatingWindow.State.NO_CALIBRATION)
+                return
+            }
+        }
+        if (!eng.ready()) {
+            publish(id, "…", win, FloatingWindow.State.NO_ENGINE)
             return
         }
         if (!reader.hasTemplates()) {
@@ -285,7 +249,7 @@ class OverlayService : Service() {
             return
         }
         if (stableCount < STABLE_FRAMES) {
-            publish(id, "Scan…", win, FloatingWindow.State.THINKING)
+            publish(id, "…", win, FloatingWindow.State.THINKING)
             return
         }
         if (isCurrent(id)) {

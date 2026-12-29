@@ -4,7 +4,6 @@ import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.content.Context
-import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -18,13 +17,13 @@ import android.view.View
 import android.view.ViewOutlineProvider
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import kotlin.math.abs
 
 class FloatingWindow(
-    private val ctx: Context,
-    private val onScan: () -> Unit = {}
+    private val ctx: Context
 ) {
 
     enum class State {
@@ -41,16 +40,15 @@ class FloatingWindow(
     private val calPrefs = ctx.getSharedPreferences("cal", Context.MODE_PRIVATE)
 
     private var root: LinearLayout? = null
-    private var bar: LinearLayout? = null
+    private var bar: FrameLayout? = null
     private var panel: LinearLayout? = null
     private var dot: View? = null
-    private var scan: TextView? = null
+    private var message: TextView? = null
     private var chevron: TextView? = null
     private var whiteBtn: TextView? = null
     private var blackBtn: TextView? = null
     private var darkBtn: TextView? = null
     private var lightBtn: TextView? = null
-    private var calibrateBtn: TextView? = null
     private var lp: WindowManager.LayoutParams? = null
     private var expanded = false
     private var heightAnim: ValueAnimator? = null
@@ -72,80 +70,67 @@ class FloatingWindow(
         layout.elevation = dp(8).toFloat()
         layout.outlineProvider = ViewOutlineProvider.BACKGROUND
         layout.clipToOutline = true
+        layout.setPadding(dp(12), dp(12), dp(12), dp(8))
 
-        val top = LinearLayout(ctx)
-        top.orientation = LinearLayout.HORIZONTAL
-        top.gravity = Gravity.CENTER_VERTICAL
-        top.setPadding(dp(12), 0, dp(8), 0)
+        val top = FrameLayout(ctx)
         top.layoutParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
-            dp(48)
+            dp(64)
         )
 
         val mark = View(ctx)
-        val markLp = LinearLayout.LayoutParams(dp(8), dp(8))
-        markLp.marginEnd = dp(8)
+        val markLp = FrameLayout.LayoutParams(dp(10), dp(10))
+        markLp.gravity = Gravity.CENTER_VERTICAL or Gravity.START
+        markLp.marginStart = dp(14)
         mark.layoutParams = markLp
         dot = mark
 
-        val scanBtn = TextView(ctx)
-        scanBtn.text = "Scan"
-        scanBtn.textSize = 14f
-        scanBtn.setTypeface(Typeface.DEFAULT_BOLD)
-        scanBtn.gravity = Gravity.CENTER
-        scanBtn.setPadding(dp(14), dp(8), dp(14), dp(8))
-        scan = scanBtn
-
-        val gap = View(ctx)
-        gap.layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
+        val text = TextView(ctx)
+        text.text = "…"
+        text.textSize = 22f
+        text.setTypeface(Typeface.DEFAULT_BOLD)
+        text.gravity = Gravity.CENTER
+        text.setPadding(dp(48), 0, dp(48), 0)
+        val textLp = FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.MATCH_PARENT
+        )
+        text.layoutParams = textLp
+        message = text
 
         val chev = TextView(ctx)
         chev.text = "▾"
-        chev.textSize = 16f
+        chev.textSize = 22f
         chev.gravity = Gravity.CENTER
-        chev.setPadding(dp(10), dp(8), dp(10), dp(8))
+        val chevLp = FrameLayout.LayoutParams(dp(42), dp(42))
+        chevLp.gravity = Gravity.CENTER_VERTICAL or Gravity.END
+        chevLp.marginEnd = dp(4)
+        chev.layoutParams = chevLp
         chevron = chev
 
+        top.addView(text)
         top.addView(mark)
-        top.addView(scanBtn)
-        top.addView(gap)
         top.addView(chev)
         bar = top
 
         val sheet = LinearLayout(ctx)
         sheet.orientation = LinearLayout.VERTICAL
-        sheet.setPadding(dp(12), dp(10), dp(12), dp(10))
+        sheet.setPadding(dp(4), dp(8), dp(4), dp(4))
         sheet.visibility = View.GONE
         sheet.alpha = 0f
-
-        val line = View(ctx)
-        line.layoutParams = LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            dp(1)
-        ).apply { bottomMargin = dp(10) }
-        sheet.addView(line)
-        sheet.tag = line
-
-        val side = segment("Белые", "Чёрные")
+        sheet.addView(caption("Playing for"))
+        val side = segment("♔  Белые", "♚  Чёрные")
         whiteBtn = side.first
         blackBtn = side.second
         sheet.addView(side.third)
-        val theme = segment("Тёмная", "Светлая")
+        val themeCaption = caption("Theme")
+        val themeLp = themeCaption.layoutParams as LinearLayout.LayoutParams
+        themeLp.topMargin = dp(10)
+        sheet.addView(themeCaption)
+        val theme = segment("☾  Тёмная", "☀  Светлая")
         darkBtn = theme.first
         lightBtn = theme.second
-        val themeLp = theme.third.layoutParams as LinearLayout.LayoutParams
-        themeLp.topMargin = dp(8)
         sheet.addView(theme.third)
-        val cal = choice("Калибровка")
-        val calLp = LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            dp(40)
-        )
-        calLp.topMargin = dp(8)
-        cal.layoutParams = calLp
-        cal.gravity = Gravity.CENTER
-        calibrateBtn = cal
-        sheet.addView(cal)
         panel = sheet
 
         layout.addView(top)
@@ -153,8 +138,8 @@ class FloatingWindow(
         root = layout
 
         val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            dp(48),
+            dp(300),
+            dp(88),
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
@@ -179,11 +164,6 @@ class FloatingWindow(
         blackBtn?.setOnClickListener { selectColor("b") }
         darkBtn?.setOnClickListener { selectTheme(true) }
         lightBtn?.setOnClickListener { selectTheme(false) }
-        cal.setOnClickListener {
-            val intent = Intent(ctx, CalibrationActivity::class.java)
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            runCatching { ctx.startActivity(intent) }
-        }
         applyTheme()
         runCatching { wm.addView(layout, params) }
     }
@@ -193,9 +173,6 @@ class FloatingWindow(
         host.post {
             state = next
             paintDot()
-            if (next == State.THINKING) {
-                scan?.text = "Scan…"
-            }
         }
     }
 
@@ -206,7 +183,7 @@ class FloatingWindow(
 
     fun update(s: String) {
         val host = root ?: return
-        host.post { scan?.text = s }
+        host.post { message?.text = s }
     }
 
     fun playHint(x1: Float, y1: Float, x2: Float, y2: Float, sq: Float) {
@@ -228,7 +205,7 @@ class FloatingWindow(
         root = null
         bar = null
         panel = null
-        scan = null
+        message = null
         lp = null
     }
 
@@ -239,12 +216,10 @@ class FloatingWindow(
         if (open == expanded && heightAnim?.isRunning != true) return
         heightAnim?.cancel()
         expanded = open
-        val from = if (params.height > 0) params.height else dp(48)
-        val to = if (open) dp(208) else dp(48)
+        val from = if (params.height > 0) params.height else dp(88)
+        val to = if (open) dp(300) else dp(88)
         if (open) {
             sheet.visibility = View.VISIBLE
-            val wide = dp(220)
-            if (params.width < wide) params.width = wide
         }
         val anim = ValueAnimator.ofInt(from, to)
         anim.duration = if (open) 220L else 180L
@@ -264,8 +239,7 @@ class FloatingWindow(
                     sheet.visibility = View.GONE
                     sheet.alpha = 0f
                     chevron?.rotation = 0f
-                    params.width = WindowManager.LayoutParams.WRAP_CONTENT
-                    params.height = dp(48)
+                    params.height = dp(88)
                     runCatching { wm.updateViewLayout(view, params) }
                 } else {
                     sheet.alpha = 1f
@@ -277,7 +251,7 @@ class FloatingWindow(
         anim.start()
     }
 
-    private fun wireBar(top: LinearLayout) {
+    private fun wireBar(top: FrameLayout) {
         var downRawX = 0f
         var downRawY = 0f
         var offsetX = 0f
@@ -303,11 +277,8 @@ class FloatingWindow(
                     uiPrefs.edit().putInt("x", p.x).putInt("y", p.y).apply()
                     val moved = abs(event.rawX - downRawX) > 8f || abs(event.rawY - downRawY) > 8f
                     if (!moved) {
-                        val button = scan
                         val arrow = chevron
-                        if (button != null && hit(button, event.rawX, event.rawY)) {
-                            onScan()
-                        } else if (arrow != null && hit(arrow, event.rawX, event.rawY)) {
+                        if (arrow != null && hit(arrow, event.rawX, event.rawY)) {
                             setExpanded(!expanded)
                         }
                     }
@@ -342,35 +313,24 @@ class FloatingWindow(
     private fun applyTheme() {
         val bg = if (dark) Color.BLACK else Color.WHITE
         val fg = if (dark) Color.WHITE else Color.BLACK
-        val border = if (dark) Color.parseColor("#22FFFFFF") else Color.parseColor("#22000000")
-        val divider = if (dark) Color.parseColor("#33FFFFFF") else Color.parseColor("#33000000")
-        val card = rounded(bg, 16, border)
-        root?.background = card
-        val scanBtn = scan
-        if (scanBtn != null) {
-            scanBtn.background = rounded(fg, 12, null)
-            scanBtn.setTextColor(bg)
+        root?.background = rounded(bg, 34, fg)
+        bar?.background = rounded(fg, 24, null)
+        message?.setTextColor(bg)
+        val arrow = chevron
+        if (arrow != null) {
+            arrow.background = rounded(bg, 21, null)
+            arrow.setTextColor(fg)
         }
-        chevron?.setTextColor(fg)
-        val line = panel?.tag as? View
-        line?.setBackgroundColor(divider)
         val sheet = panel
         if (sheet != null) {
             for (i in 0 until sheet.childCount) {
                 val child = sheet.getChildAt(i)
-                if (child is LinearLayout) {
-                    child.background = rounded(bg, 10, border)
-                    (child.tag as? View)?.setBackgroundColor(divider)
-                }
+                if (child is TextView) child.setTextColor(fg)
+                if (child is LinearLayout) child.background = rounded(bg, 28, fg)
             }
         }
         paintChoices()
         paintDot()
-        val cal = calibrateBtn
-        if (cal != null) {
-            cal.setTextColor(fg)
-            cal.background = rounded(bg, 10, border)
-        }
     }
 
     private fun paintChoices() {
@@ -387,7 +347,7 @@ class FloatingWindow(
         val fg = if (dark) Color.WHITE else Color.BLACK
         if (selected) {
             view.setTextColor(bg)
-            view.background = rounded(fg, 10, null)
+            view.background = rounded(fg, 24, null)
         } else {
             view.setTextColor(fg)
             view.background = null
@@ -406,26 +366,42 @@ class FloatingWindow(
         dot?.background = shape
     }
 
+    private fun caption(title: String): TextView {
+        val view = TextView(ctx)
+        view.text = title
+        view.textSize = 14f
+        view.gravity = Gravity.CENTER
+        view.setTypeface(Typeface.DEFAULT_BOLD)
+        val lp = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        )
+        lp.bottomMargin = dp(6)
+        view.layoutParams = lp
+        return view
+    }
+
     private fun segment(
         left: String,
         right: String
     ): Triple<TextView, TextView, LinearLayout> {
         val row = LinearLayout(ctx)
         row.orientation = LinearLayout.HORIZONTAL
+        row.setPadding(dp(4), dp(4), dp(4), dp(4))
         row.layoutParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
-            dp(40)
+            dp(56)
         )
         val a = choice(left)
         val b = choice(right)
-        a.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
-        b.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
-        val split = View(ctx)
-        split.layoutParams = LinearLayout.LayoutParams(dp(1), LinearLayout.LayoutParams.MATCH_PARENT)
+        val lp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
+        lp.marginEnd = dp(2)
+        a.layoutParams = lp
+        val lp2 = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
+        lp2.marginStart = dp(2)
+        b.layoutParams = lp2
         row.addView(a)
-        row.addView(split)
         row.addView(b)
-        row.tag = split
         return Triple(a, b, row)
     }
 
@@ -444,7 +420,8 @@ class FloatingWindow(
         shape.cornerRadius = dp(radiusDp).toFloat()
         shape.setColor(fill)
         if (stroke != null) {
-            shape.setStroke(dp(1), stroke)
+            val px = (1.5f * ctx.resources.displayMetrics.density).toInt().coerceAtLeast(1)
+            shape.setStroke(px, stroke)
         }
         return shape
     }
