@@ -395,7 +395,7 @@ class FloatingWindow(
         var grow = 1f
         var ink = 255
         private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#F5C518")
+            color = Color.WHITE
             style = Paint.Style.FILL
         }
         private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -408,8 +408,8 @@ class FloatingWindow(
             val cy = height / 2f
             val r = minOf(cx, cy) * 0.78f * grow.coerceIn(0f, 1f)
             if (r <= 1f || ink <= 0) return
-            fill.alpha = (ink * 0.9f).toInt()
-            ring.alpha = ink
+            fill.alpha = (ink * 0.35f).toInt()
+            ring.alpha = (ink * 0.7f).toInt()
             ring.strokeWidth = r * 0.16f
             canvas.drawCircle(cx, cy, r, fill)
             canvas.drawCircle(cx, cy, r, ring)
