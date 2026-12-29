@@ -217,7 +217,7 @@ object BoardMath {
             return when (move) {
                 "e1g1", "e8g8" -> "O-O"
                 "e1c1", "e8c8" -> "O-O-O"
-                else -> "$from→$to"
+                else -> "$from-$to"
             }
         }
         val piece = when (move[4].lowercaseChar()) {
@@ -225,9 +225,9 @@ object BoardMath {
             'r' -> "ладья"
             'b' -> "слон"
             'n' -> "конь"
-            else -> return "$from→$to"
+            else -> return "$from-$to"
         }
-        return "$from→$to $piece"
+        return "$from-$to $piece"
     }
 
     fun screenSquares(uci: String, playWhite: Boolean): Pair<Pair<Int, Int>, Pair<Int, Int>>? {
