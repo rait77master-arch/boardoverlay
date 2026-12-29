@@ -29,7 +29,8 @@ class FloatingWindow(
     private val onScan: () -> Unit = {},
     private val onOpponent: ((String) -> Unit)? = null,
     private val onReset: (() -> Unit)? = null,
-    private val onSide: (() -> Unit)? = null
+    private val onSide: (() -> Unit)? = null,
+    private val onMode: (() -> Unit)? = null
 ) {
 
     class Arrow(val x1: Float, val y1: Float, val x2: Float, val y2: Float)
@@ -67,6 +68,8 @@ class FloatingWindow(
 
         val scan = chip("Скан")
         scan.setOnClickListener { onScan() }
+        val typing = chip("Ввод")
+        typing.setOnClickListener { onMode?.invoke() }
 
         val gear = chip("⚙")
         val side = chip(sideLabel())
@@ -94,6 +97,7 @@ class FloatingWindow(
 
         layout.addView(text)
         layout.addView(scan)
+        layout.addView(typing)
         layout.addView(gear)
         layout.addView(side)
         layout.addView(corners)
@@ -136,6 +140,8 @@ class FloatingWindow(
                     val moved = abs(event.rawX - downRawX) > 8f || abs(event.rawY - downRawY) > 8f
                     if (!moved && hit(scan, event.rawX, event.rawY)) {
                         scan.performClick()
+                    } else if (!moved && hit(typing, event.rawX, event.rawY)) {
+                        typing.performClick()
                     } else if (!moved && hit(gear, event.rawX, event.rawY)) {
                         gear.performClick()
                     } else if (!moved && hit(side, event.rawX, event.rawY)) {
@@ -172,6 +178,7 @@ class FloatingWindow(
         label = text
 
         val gear = chip("⚙")
+        val toScan = chip("Скан")
         val side = chip(sideLabel())
         val reset = chip("Новая")
         side.visibility = View.GONE
@@ -184,6 +191,7 @@ class FloatingWindow(
             onSide?.invoke()
         }
         reset.setOnClickListener { onReset?.invoke() }
+        toScan.setOnClickListener { onMode?.invoke() }
         gear.setOnClickListener {
             menu = !menu
             val vis = if (menu) View.VISIBLE else View.GONE
@@ -191,6 +199,7 @@ class FloatingWindow(
             reset.visibility = vis
         }
         row1.addView(text)
+        row1.addView(toScan)
         row1.addView(gear)
         row1.addView(side)
         row1.addView(reset)

@@ -106,7 +106,9 @@ class OverlayService : Service() {
 
         val reader = BoardReader(this)
         lateinit var win: FloatingWindow
-        win = FloatingWindow(this, onScan = {
+        win = FloatingWindow(
+            this,
+            onScan = {
             val src = FrameHolder.last
             if (src == null || src.isRecycled) {
                 win.update("нет кадра")
@@ -127,7 +129,7 @@ class OverlayService : Service() {
                 copy.recycle()
                 win.update(msg)
                 // Сразу после калибровки принудительно запускаем распознавание на текущем кадре
-                if (msg == "доска найдена") {
+                if (msg.startsWith("доска найдена")) {
                     val latest = FrameHolder.last
                     if (latest != null && !latest.isRecycled) {
                         val fresh = latest.copy(Bitmap.Config.ARGB_8888, false)
@@ -142,7 +144,9 @@ class OverlayService : Service() {
                 name = "board-scan"
                 start()
             }
-        })
+        },
+            onMode = { startManual() }
+        )
         win.show()
         win.update("engine: init...")
         window = win
@@ -173,13 +177,15 @@ class OverlayService : Service() {
     }
 
     private fun startManual() {
-        startNote(special = true)
         stopLoop()
         window?.remove()
         window = null
         capture?.stop()
         capture = null
+        runCatching { projection?.stop() }
+        projection = null
         engine?.stop()
+        startNote(special = true)
         synchronized(gameLock) {
             ply.clear()
             ours = null
@@ -192,12 +198,20 @@ class OverlayService : Service() {
             ctx = this,
             onOpponent = { text -> onOpponentMove(text, eng, win) },
             onReset = { resetGame(eng, win) },
-            onSide = { resetGame(eng, win) }
+            onSide = { resetGame(eng, win) },
+            onMode = { askScan() }
         )
         win.show()
         win.update("engine: init...")
         window = win
         awaitEngine(eng, win)
+    }
+
+    private fun askScan() {
+        val open = Intent(this, MainActivity::class.java)
+        open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        open.putExtra("mode", "scan")
+        startActivity(open)
     }
 
     private fun startNote(special: Boolean) {
