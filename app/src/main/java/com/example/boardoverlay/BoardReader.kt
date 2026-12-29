@@ -34,7 +34,7 @@ class BoardReader(private val ctx: Context) {
         if (small !== bmp) {
             small.recycle()
         }
-        val coarse = search(smallPx, sw, sh, (sw * 0.065f).toInt().coerceAtLeast(14), (sw * 0.14f).toInt(), 3, 4)
+        val coarse = search(smallPx, sw, sh, (sw * 0.05f).toInt().coerceAtLeast(12), (sw * 0.18f).toInt(), 2, 3)
             ?: return "не вижу доску"
         val baseLeft = (coarse.x / scale).roundToInt()
         val baseTop = (coarse.y / scale).roundToInt()
@@ -164,7 +164,7 @@ class BoardReader(private val ctx: Context) {
                 val xHi = (width - sq * 8).coerceAtMost(maxX)
                 while (x <= xHi) {
                     val score = scoreBoard(px, width, height, x, y, sq, sr, sg, sb)
-                    if (score >= 80 && (best == null || score > best!!.score)) {
+                    if (score >= 50 && (best == null || score > best!!.score)) {
                         best = Hit(x, y, sq, score)
                     }
                     x += step
@@ -230,7 +230,7 @@ class BoardReader(private val ctx: Context) {
         val omg = og / 32
         val omb = ob / 32
         val contrast = abs(emr - omr) + abs(emg - omg) + abs(emb - omb)
-        if (contrast < 55) {
+        if (contrast < 40) {
             return 0
         }
         var err = 0
@@ -247,11 +247,11 @@ class BoardReader(private val ctx: Context) {
                 bad++
             }
         }
-        if (bad > 8) {
+        if (bad > 14) {
             return 0
         }
         val avg = err / 64
-        if (avg > 55) {
+        if (avg > 70) {
             return 0
         }
         return contrast * 2 - avg
