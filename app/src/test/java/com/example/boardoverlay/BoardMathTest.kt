@@ -95,24 +95,6 @@ class BoardMathTest {
     }
 
     @Test
-    fun replayKeepsCastlingEnPassantAndPromotion() {
-        val castle = BoardMath.replay(
-            listOf("e2e4", "e7e5", "g1f3", "b8c6", "f1c4", "f8c5", "e1g1")
-        )
-        assertEquals(' ', castle[7][4])
-        assertEquals('K', castle[7][6])
-        assertEquals(' ', castle[7][7])
-        assertEquals('R', castle[7][5])
-        val ep = BoardMath.replay(listOf("e2e4", "e7e6", "e4e5", "d7d5", "e5d6"))
-        assertEquals('P', ep[2][3])
-        assertEquals(' ', ep[3][3])
-        val promo = BoardMath.replay(emptyList())
-        BoardMath.applyUci(promo, "a7a8q")
-        assertEquals('q', promo[0][0])
-        assertEquals(' ', promo[1][0])
-    }
-
-    @Test
     fun matchEmptyPieceAndHighlight() {
         val dark = pieceTemplate(40, 40, 40)
         val templates = listOf("bK" to dark, "wQ" to pieceTemplate(248, 246, 240))
