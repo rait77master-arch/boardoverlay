@@ -50,14 +50,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
         started = true
-        if (intent.getStringExtra("mode") == "scan") {
-            val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-            captureLauncher.launch(manager.createScreenCaptureIntent())
-            return
-        }
-        val service = Intent(this, OverlayService::class.java)
-        service.putExtra("manual", true)
-        startForegroundService(service)
-        finish()
+        val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        captureLauncher.launch(manager.createScreenCaptureIntent())
     }
 }
