@@ -44,8 +44,9 @@ class BoardReader(private val ctx: Context) {
         val rt = (baseTop - pad).coerceAtLeast(0)
         val rw = (baseSq * 8 + pad * 2).coerceAtMost(bmp.width - rl)
         val rh = (baseSq * 8 + pad * 2).coerceAtMost(bmp.height - rt)
+        val coarseBox = Box(baseLeft.toFloat(), baseTop.toFloat(), baseSq.toFloat())
         if (rw < baseSq * 8 || rh < baseSq * 8) {
-            save(baseLeft.toFloat(), baseTop.toFloat(), baseSq.toFloat())
+            save(coarseBox.left, coarseBox.top, coarseBox.sq)
             return "доска найдена"
         }
         val region = IntArray(rw * rh)
@@ -63,59 +64,68 @@ class BoardReader(private val ctx: Context) {
             (baseLeft - rl + 12).coerceAtMost(rw - 8),
             (baseTop - rt + 12).coerceAtMost(rh - 8)
         )
-        val found = fine ?: coarse
-        val left = if (fine != null) rl + fine.x else baseLeft
-        val top = if (fine != null) rt + fine.y else baseTop
-        val sq = if (fine != null) fine.sq else baseSq
-        if (sq < 8) {
-            // Fallback: try a large centered square
-            val side = (bmp.width * 0.85f).toInt().coerceAtMost(bmp.height)
-            if (side >= 80) {
-                val cx = (bmp.width - side) / 2
-                val cy = (bmp.height - side) / 2
-                save(cx.toFloat(), cy.toFloat(), (side / 8f))
-                return "доска найдена (центр)"
-            }
-            return "не вижу доску"
+        val fineBox = if (fine != null && fine.sq >= 8) {
+            Box((rl + fine.x).toFloat(), (rt + fine.y).toFloat(), fine.sq.toFloat())
+        } else {
+            null
         }
-        save(left.toFloat(), top.toFloat(), sq.toFloat())
+        val chosen = chooseBox(bmp, coarseBox, fineBox)
+        save(chosen.left, chosen.top, chosen.sq)
         return "доска найдена"
     }
 
     fun read(bmp: Bitmap): String? {
-        if (!calibrated() || !hasTemplates()) {
-            return null
-        }
-        if (bmp.isRecycled) {
+        if (!calibrated() || !hasTemplates() || bmp.isRecycled) {
             return null
         }
         val left = prefs.getFloat("left", 0f)
         val top = prefs.getFloat("top", 0f)
         val sq = prefs.getFloat("sq", 0f)
-        if (sq <= 0f) {
-            return null
+        return inspect(bmp, Box(left, top, sq), cellPx).fen
+    }
+
+    private data class Box(val left: Float, val top: Float, val sq: Float)
+
+    private data class Seen(val fen: String?, val pieces: Int)
+
+    private fun chooseBox(bmp: Bitmap, coarse: Box, fine: Box?): Box {
+        val coarseSeen = inspect(bmp, coarse, IntArray(32 * 32))
+        val fineSeen = if (fine == null) null else inspect(bmp, fine, IntArray(32 * 32))
+        if (coarseSeen.fen != null && (fineSeen?.fen == null || coarseSeen.pieces >= fineSeen.pieces)) {
+            return coarse
         }
-        if (bmp.width < sq * 8f || bmp.height < sq * 8f) {
-            return null
+        if (fine != null && fineSeen?.fen != null) {
+            return fine
         }
-        val side = sq.roundToInt()
+        return coarse
+    }
+
+    private fun inspect(bmp: Bitmap, box: Box, px: IntArray): Seen {
+        if (bmp.isRecycled || box.sq <= 0f) {
+            return Seen(null, 0)
+        }
+        if (bmp.width < box.sq * 8f || bmp.height < box.sq * 8f) {
+            return Seen(null, 0)
+        }
+        val side = box.sq.roundToInt()
         if (side <= 0) {
-            return null
+            return Seen(null, 0)
         }
         val playWhite = prefs.getBoolean("playWhite", true)
         val grid = Array(8) { CharArray(8) { ' ' } }
+        var pieces = 0
         for (rank in 0 until 8) {
             for (file in 0 until 8) {
-                val x = (left + file * sq).roundToInt()
-                val y = (top + rank * sq).roundToInt()
+                val x = (box.left + file * box.sq).roundToInt()
+                val y = (box.top + rank * box.sq).roundToInt()
                 val cell = crop(bmp, x, y, side) ?: continue
                 val sized = if (cell.width == 32 && cell.height == 32) {
                     cell
                 } else {
                     Bitmap.createScaledBitmap(cell, 32, 32, true)
                 }
-                sized.getPixels(cellPx, 0, 32, 0, 0, 32, 32)
-                val piece = BoardMath.matchName(cellPx, templates)
+                sized.getPixels(px, 0, 32, 0, 0, 32, 32)
+                val piece = BoardMath.matchName(px, templates)
                 if (sized !== cell && sized !== bmp) {
                     sized.recycle()
                 }
@@ -126,10 +136,11 @@ class BoardReader(private val ctx: Context) {
                     val chessFile = if (playWhite) file else 7 - file
                     val chessRank = if (playWhite) rank else 7 - rank
                     grid[chessRank][chessFile] = BoardMath.fenChar(piece)
+                    pieces++
                 }
             }
         }
-        return BoardMath.buildFen(grid, blackToMove = !playWhite)
+        return Seen(BoardMath.buildFen(grid, blackToMove = !playWhite), pieces)
     }
 
     private fun save(left: Float, top: Float, sq: Float) {
