@@ -22,7 +22,8 @@ import android.widget.TextView
 import kotlin.math.abs
 
 class FloatingWindow(
-    private val ctx: Context
+    private val ctx: Context,
+    private val onRestart: () -> Unit = {}
 ) {
 
     enum class State {
@@ -44,6 +45,7 @@ class FloatingWindow(
     private var dot: View? = null
     private var message: TextView? = null
     private var chevron: TextView? = null
+    private var restart: TextView? = null
     private var whiteBtn: TextView? = null
     private var blackBtn: TextView? = null
     private var darkBtn: TextView? = null
@@ -100,6 +102,17 @@ class FloatingWindow(
         text.layoutParams = textLp
         message = text
 
+        val again = TextView(ctx)
+        again.text = "Restart"
+        again.textSize = 13f
+        again.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD))
+        again.gravity = Gravity.CENTER
+        again.setPadding(dp(12), 0, dp(12), 0)
+        again.minimumWidth = dp(48)
+        again.minimumHeight = dp(48)
+        again.visibility = View.GONE
+        restart = again
+
         val chev = TextView(ctx)
         chev.text = "▼"
         chev.textSize = 16f
@@ -109,6 +122,7 @@ class FloatingWindow(
 
         top.addView(mark)
         top.addView(text)
+        top.addView(again)
         top.addView(chev)
         bar = top
 
@@ -172,6 +186,12 @@ class FloatingWindow(
         host.post {
             state = next
             paintDot()
+            val failed = next == State.ERROR || next == State.NO_CALIBRATION
+            restart?.visibility = if (failed) View.VISIBLE else View.GONE
+            if (!expanded) {
+                val params = lp ?: return@post
+                runCatching { wm.updateViewLayout(host, params) }
+            }
         }
     }
 
@@ -335,7 +355,12 @@ class FloatingWindow(
                     uiPrefs.edit().putInt("x", p.x).putInt("y", p.y).apply()
                     val moved = abs(event.rawX - downRawX) > 8f || abs(event.rawY - downRawY) > 8f
                     if (!moved) {
-                        setExpanded(!expanded)
+                        val button = restart
+                        if (button != null && button.visibility == View.VISIBLE && hit(button, event.rawX, event.rawY)) {
+                            onRestart()
+                        } else {
+                            setExpanded(!expanded)
+                        }
                     }
                     true
                 }
@@ -373,6 +398,11 @@ class FloatingWindow(
         message?.setTextColor(fg)
         chevron?.setTextColor(fg)
         chevron?.background = null
+        val again = restart
+        if (again != null) {
+            again.background = rounded(fg, 16, null)
+            again.setTextColor(bg)
+        }
         val sheet = panel
         if (sheet != null) {
             for (i in 0 until sheet.childCount) {

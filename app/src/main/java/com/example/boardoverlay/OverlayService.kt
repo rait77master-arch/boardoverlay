@@ -100,7 +100,8 @@ class OverlayService : Service() {
         engine = eng
 
         val reader = BoardReader(this)
-        val win = FloatingWindow(this)
+        lateinit var win: FloatingWindow
+        win = FloatingWindow(this) { resetBot(reader, win) }
         win.show()
         win.setState(FloatingWindow.State.NO_ENGINE)
         window = win
@@ -140,6 +141,26 @@ class OverlayService : Service() {
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    private fun resetBot(reader: BoardReader, win: FloatingWindow) {
+        val eng = engine ?: return
+        reader.forget()
+        stableFen = null
+        stableCount = 0
+        sentFen = null
+        shownMove = null
+        eng.lastError = "запуск"
+        win.setState(FloatingWindow.State.THINKING)
+        win.update("…")
+        Thread {
+            eng.stop()
+            eng.start()
+        }.apply {
+            isDaemon = true
+            name = "engine-restart"
+            start()
+        }
+    }
 
     private fun submitFrame(bmp: Bitmap) {
         synchronized(loopLock) {

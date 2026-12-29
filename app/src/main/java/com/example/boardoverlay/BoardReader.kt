@@ -18,6 +18,10 @@ class BoardReader(private val ctx: Context) {
         return prefs.getFloat("sq", 0f) > 0f
     }
 
+    fun forget() {
+        prefs.edit().remove("left").remove("top").remove("sq").apply()
+    }
+
     fun hasTemplates(): Boolean {
         return templates.isNotEmpty()
     }
