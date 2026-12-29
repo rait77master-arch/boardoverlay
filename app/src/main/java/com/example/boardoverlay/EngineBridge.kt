@@ -65,7 +65,7 @@ class EngineBridge(private val ctx: Context) {
                     }
                     recent.clear()
                     send("uci")
-                    if (!waitFor({ it == "uciok" }, 5_000L)) {
+                    if (!waitFor({ it == "uciok" }, 90_000L)) {
                         lastError = fail("таймаут uciok")
                         return@synchronized
                     }

@@ -35,6 +35,7 @@ std::mutex g_readMu;
 std::string g_pending;
 std::atomic<bool> g_running{false};
 std::atomic<bool> g_initialized{false};
+std::thread g_thread;
 char g_arg0[] = "stockfish";
 char g_nativePath[512] = "/data/user/0/com.example.boardoverlay/files/native_steps.txt";
 
@@ -175,6 +176,75 @@ void close_fd(int& fd) {
     }
 }
 
+void request_quit() {
+    if (g_writeFd < 0) {
+        return;
+    }
+    const char quit[] = "quit\n";
+    const char* data = quit;
+    size_t left = sizeof(quit) - 1;
+    while (left > 0) {
+        ssize_t n = write(g_writeFd, data, left);
+        if (n < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            break;
+        }
+        data += n;
+        left -= static_cast<size_t>(n);
+    }
+}
+
+void reset_engine_io() {
+    request_quit();
+    close_fd(g_writeFd);
+    if (g_io.inFd >= 0) {
+        shutdown(g_io.inFd, SHUT_RDWR);
+    }
+    std::atomic<bool> drain{true};
+    std::thread reader([&drain] {
+        while (drain.load()) {
+            if (g_readFd < 0) {
+                break;
+            }
+            pollfd pfd{};
+            pfd.fd = g_readFd;
+            pfd.events = POLLIN;
+            int rc = poll(&pfd, 1, 50);
+            if (rc > 0) {
+                char buf[4096];
+                ssize_t n = read(g_readFd, buf, sizeof(buf));
+                if (n < 0 && errno == EINTR) {
+                    continue;
+                }
+                if (n <= 0) {
+                    break;
+                }
+            }
+        }
+    });
+    if (g_thread.joinable()) {
+        g_thread.join();
+    }
+    drain = false;
+    if (g_io.outFd >= 0) {
+        shutdown(g_io.outFd, SHUT_RDWR);
+    }
+    if (reader.joinable()) {
+        reader.join();
+    }
+    close_fd(g_io.inFd);
+    close_fd(g_io.outFd);
+    close_fd(g_readFd);
+    {
+        std::lock_guard<std::mutex> lock(g_readMu);
+        g_pending.clear();
+    }
+    g_running = false;
+    g_initialized = false;
+}
+
 void engine_main() {
     using namespace Stockfish;
     try {
@@ -202,11 +272,11 @@ void engine_main() {
 
 jboolean nativeInit(JNIEnv* env, jobject, jstring logDir) {
     nstep("nativeInit entered");
-    if (g_initialized.load()) {
-        nstep("nativeInit already initialized");
-        return JNI_TRUE;
-    }
     try {
+        if (g_initialized.load() || g_running.load() || g_thread.joinable()) {
+            nstep("nativeInit restart");
+            reset_engine_io();
+        }
         if (logDir != nullptr) {
             const char* dir = env->GetStringUTFChars(logDir, nullptr);
             if (dir != nullptr) {
@@ -244,7 +314,7 @@ jboolean nativeInit(JNIEnv* env, jobject, jstring logDir) {
         }
         g_running = true;
         g_initialized = true;
-        std::thread(engine_main).detach();
+        g_thread = std::thread(engine_main);
         nstep("uci loop thread started");
         return JNI_TRUE;
     } catch (...) {
@@ -320,11 +390,8 @@ jstring nativeRead(JNIEnv* env, jobject) {
 
 void nativeStop(JNIEnv*, jobject) {
     nstep("nativeStop");
-    if (g_writeFd >= 0) {
-        const char quit[] = "quit\n";
-        write(g_writeFd, quit, sizeof(quit) - 1);
-        close_fd(g_writeFd);
-    }
+    request_quit();
+    close_fd(g_writeFd);
 }
 
 JNINativeMethod kMethods[] = {

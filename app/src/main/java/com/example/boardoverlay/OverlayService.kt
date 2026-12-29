@@ -239,7 +239,7 @@ class OverlayService : Service() {
 
     private fun awaitEngine(eng: EngineBridge, win: FloatingWindow) {
         Thread {
-            val deadline = System.currentTimeMillis() + 90_000L
+            val deadline = System.currentTimeMillis() + 150_000L
             while (System.currentTimeMillis() < deadline) {
                 if (eng.ready()) {
                     compute(eng, win)

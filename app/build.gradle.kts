@@ -11,8 +11,8 @@ android {
         applicationId = "com.example.boardoverlay"
         minSdk = 26
         targetSdk = 34
-        versionCode = 23
-        versionName = "1.22"
+        versionCode = 24
+        versionName = "1.23"
         ndk {
             abiFilters += listOf("arm64-v8a")
         }
