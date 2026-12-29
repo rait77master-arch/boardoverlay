@@ -428,24 +428,24 @@ class OverlayService : Service() {
     ) {
         val err = eng.lastError
         if (err != null && err != "запуск") {
-            publish(id, err, null, win)
+            publish(id, err, win)
             return
         }
         if (!eng.ready()) {
-            publish(id, "engine: init...", null, win)
+            publish(id, "engine: init...", win)
             return
         }
         if (!reader.calibrated()) {
-            publish(id, "⚙ калибровка", null, win)
+            publish(id, "⚙ калибровка", win)
             return
         }
         if (!reader.hasTemplates()) {
-            publish(id, "нет шаблонов", null, win)
+            publish(id, "нет шаблонов", win)
             return
         }
         val fen = reader.read(frame)
         if (fen == null) {
-            publish(id, "не распознано", null, win)
+            publish(id, "не распознано", win)
             return
         }
         if (fen == stableFen) {
@@ -455,18 +455,18 @@ class OverlayService : Service() {
             stableCount = 1
         }
         if (fen == sentFen) {
-            publish(id, moveText(shownMove), arrowFor(shownMove), win)
+            publish(id, moveText(shownMove), win)
             return
         }
         if (stableCount < STABLE_FRAMES) {
-            publish(id, "…", null, win)
+            publish(id, "…", win)
             return
         }
         val move = eng.bestMove(fen)
         sentFen = fen
         shownMove = move
         if (isCurrent(id)) {
-            publish(id, moveText(move), arrowFor(move), win)
+            publish(id, moveText(move), win)
         }
     }
 
@@ -475,27 +475,9 @@ class OverlayService : Service() {
         return BoardMath.formatMove(move)
     }
 
-    private fun arrowFor(move: String?): FloatingWindow.Arrow? {
-        if (move.isNullOrBlank() || move.length < 4) return null
-        val prefs = getSharedPreferences("cal", MODE_PRIVATE)
-        val left = prefs.getFloat("left", 0f)
-        val top = prefs.getFloat("top", 0f)
-        val sq = prefs.getFloat("sq", 0f)
-        val playWhite = prefs.getBoolean("playWhite", true)
-        if (sq <= 0f) return null
-        val squares = BoardMath.screenSquares(move, playWhite) ?: return null
-        val from = squares.first
-        val to = squares.second
-        val x1 = left + (from.first + 0.5f) * sq
-        val y1 = top + (from.second + 0.5f) * sq
-        val x2 = left + (to.first + 0.5f) * sq
-        val y2 = top + (to.second + 0.5f) * sq
-        return FloatingWindow.Arrow(x1, y1, x2, y2)
-    }
-
-    private fun publish(id: Long, text: String, arrow: FloatingWindow.Arrow?, win: FloatingWindow) {
+    private fun publish(id: Long, text: String, win: FloatingWindow) {
         if (!isCurrent(id)) return
-        win.update(text, arrow)
+        win.update(text)
     }
 
     private fun isCurrent(id: Long): Boolean {
