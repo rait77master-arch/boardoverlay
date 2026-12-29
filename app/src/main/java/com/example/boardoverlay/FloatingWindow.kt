@@ -68,15 +68,13 @@ class FloatingWindow(
 
         val layout = LinearLayout(ctx)
         layout.orientation = LinearLayout.VERTICAL
-        layout.minimumWidth = dp(120)
-        layout.setPadding(dp(4), dp(4), dp(4), dp(4))
+        layout.setPadding(dp(10), dp(2), dp(2), dp(2))
         layout.outlineProvider = ViewOutlineProvider.BACKGROUND
         layout.clipToOutline = true
 
         val top = LinearLayout(ctx)
         top.orientation = LinearLayout.HORIZONTAL
         top.gravity = Gravity.CENTER_VERTICAL
-        top.minimumHeight = dp(48)
         top.layoutParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
@@ -84,8 +82,8 @@ class FloatingWindow(
 
         val mark = View(ctx)
         val markLp = LinearLayout.LayoutParams(dp(10), dp(10))
-        markLp.marginStart = dp(8)
-        markLp.marginEnd = dp(8)
+        markLp.marginStart = dp(2)
+        markLp.marginEnd = dp(6)
         mark.layoutParams = markLp
         dot = mark
 
@@ -107,17 +105,15 @@ class FloatingWindow(
         again.textSize = 13f
         again.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD))
         again.gravity = Gravity.CENTER
-        again.setPadding(dp(12), 0, dp(12), 0)
-        again.minimumWidth = dp(48)
-        again.minimumHeight = dp(48)
+        again.setPadding(dp(10), dp(4), dp(10), dp(4))
         again.visibility = View.GONE
         restart = again
 
         val chev = TextView(ctx)
         chev.text = "▼"
-        chev.textSize = 16f
+        chev.textSize = 14f
         chev.gravity = Gravity.CENTER
-        chev.layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
+        chev.setPadding(dp(8), dp(4), dp(8), dp(4))
         chevron = chev
 
         top.addView(mark)
@@ -241,8 +237,8 @@ class FloatingWindow(
         if (open == expanded && heightAnim?.isRunning != true) return
         heightAnim?.cancel()
         expanded = open
-        val startW = if (view.width > 0) view.width else dp(120)
-        val startH = if (view.height > 0) view.height else dp(56)
+        val startW = if (view.width > 0) view.width else dp(72)
+        val startH = if (view.height > 0) view.height else dp(28)
         if (open) {
             layoutBar(true)
             sheet.visibility = View.VISIBLE
@@ -306,7 +302,7 @@ class FloatingWindow(
     }
 
     private fun measureCollapsed(): Pair<Int, Int> {
-        val view = root ?: return dp(120) to dp(56)
+        val view = root ?: return dp(72) to dp(28)
         val sheet = panel
         val prev = sheet?.visibility
         sheet?.visibility = View.GONE
@@ -314,8 +310,8 @@ class FloatingWindow(
             View.MeasureSpec.makeMeasureSpec(dp(264), View.MeasureSpec.AT_MOST),
             View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
         )
-        val w = view.measuredWidth.coerceIn(dp(120), dp(264))
-        val h = view.measuredHeight.coerceAtLeast(dp(48))
+        val w = view.measuredWidth.coerceIn(1, dp(264))
+        val h = view.measuredHeight.coerceAtLeast(1)
         if (prev != null) sheet?.visibility = prev
         return w to h
     }
