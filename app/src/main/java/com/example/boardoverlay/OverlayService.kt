@@ -120,6 +120,17 @@ class OverlayService : Service() {
                 }
                 copy.recycle()
                 win.update(msg)
+                // Сразу после калибровки принудительно запускаем распознавание на текущем кадре
+                if (msg == "доска найдена") {
+                    val latest = FrameHolder.last
+                    if (latest != null && !latest.isRecycled) {
+                        val fresh = latest.copy(Bitmap.Config.ARGB_8888, false)
+                        if (fresh != null) {
+                            submitFrame(fresh)
+                        }
+                    }
+                    win.update("распознаю…")
+                }
             }.apply {
                 isDaemon = true
                 name = "board-scan"
