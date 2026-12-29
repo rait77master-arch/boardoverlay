@@ -40,6 +40,7 @@ class FloatingWindow(
     private var label: TextView? = null
     private var lp: WindowManager.LayoutParams? = null
     private var arrowView: ArrowView? = null
+    private var arrowLp: WindowManager.LayoutParams? = null
     private var input: EditText? = null
     private var menu = false
 
@@ -51,6 +52,7 @@ class FloatingWindow(
         val arrow = ArrowView(ctx)
         val arrowWindow = makeArrowParams()
         arrowView = arrow
+        arrowLp = arrowWindow
         runCatching { wm.addView(arrow, arrowWindow) }
 
         val layout = LinearLayout(ctx)
@@ -281,16 +283,22 @@ class FloatingWindow(
         view.post {
             view.text = s
             val drawn = arrowView ?: return@post
+            val params = arrowLp
             if (arrow == null) {
                 drawn.show = false
+                if (params != null) params.alpha = 0f
             } else {
                 drawn.x1 = arrow.x1
                 drawn.y1 = arrow.y1
                 drawn.x2 = arrow.x2
                 drawn.y2 = arrow.y2
                 drawn.show = true
+                if (params != null) params.alpha = 0.75f
             }
             drawn.invalidate()
+            if (params != null) {
+                runCatching { wm.updateViewLayout(drawn, params) }
+            }
         }
     }
 
@@ -305,6 +313,7 @@ class FloatingWindow(
         label = null
         lp = null
         arrowView = null
+        arrowLp = null
     }
 
     private fun sideLabel(): String {
@@ -323,12 +332,16 @@ class FloatingWindow(
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
         )
         params.gravity = Gravity.TOP or Gravity.START
         params.x = 0
         params.y = 0
+        // Ниже порога Android 12, иначе окно съедает нажатия по доске.
+        params.alpha = 0f
         if (Build.VERSION.SDK_INT >= 28) {
             params.layoutInDisplayCutoutMode =
                 WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
@@ -365,6 +378,12 @@ class FloatingWindow(
         var x2 = 0f
         var y2 = 0f
         var show = false
+
+        init {
+            isClickable = false
+            isFocusable = false
+            setOnTouchListener { _, _ -> false }
+        }
         private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#F2F5C518")
             style = Paint.Style.STROKE
