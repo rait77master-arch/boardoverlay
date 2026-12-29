@@ -467,12 +467,31 @@ class OverlayService : Service() {
         shownMove = move
         if (isCurrent(id)) {
             publish(id, moveText(move), win)
+            showHint(move, win)
         }
     }
 
     private fun moveText(move: String?): String {
         if (move.isNullOrBlank()) return "—"
         return BoardMath.formatMove(move)
+    }
+
+    private fun showHint(move: String?, win: FloatingWindow) {
+        if (move.isNullOrBlank() || move.length < 4) return
+        val prefs = getSharedPreferences("cal", MODE_PRIVATE)
+        val left = prefs.getFloat("left", 0f)
+        val top = prefs.getFloat("top", 0f)
+        val sq = prefs.getFloat("sq", 0f)
+        val playWhite = prefs.getBoolean("playWhite", true)
+        if (sq <= 0f) return
+        val squares = BoardMath.screenSquares(move, playWhite) ?: return
+        val from = squares.first
+        val to = squares.second
+        val x1 = left + (from.first + 0.5f) * sq
+        val y1 = top + (from.second + 0.5f) * sq
+        val x2 = left + (to.first + 0.5f) * sq
+        val y2 = top + (to.second + 0.5f) * sq
+        win.playHint(x1, y1, x2, y2, sq)
     }
 
     private fun publish(id: Long, text: String, win: FloatingWindow) {

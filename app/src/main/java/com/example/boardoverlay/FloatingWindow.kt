@@ -1,9 +1,15 @@
 package com.example.boardoverlay
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.content.Context
 import android.content.Intent
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.PixelFormat
+import android.os.Build
 import android.view.ContextThemeWrapper
 import android.view.Gravity
 import android.view.MotionEvent
@@ -31,6 +37,10 @@ class FloatingWindow(
     private var lp: WindowManager.LayoutParams? = null
     private var input: EditText? = null
     private var menu = false
+    private var hintView: DotView? = null
+    private var hintLp: WindowManager.LayoutParams? = null
+    private var hintAnim: ValueAnimator? = null
+    private var hintToken = 0
 
     fun show() {
         if (onOpponent != null) {
@@ -265,12 +275,91 @@ class FloatingWindow(
         view.post { view.text = s }
     }
 
+    fun playHint(x1: Float, y1: Float, x2: Float, y2: Float, sq: Float) {
+        val host = label ?: return
+        val token = ++hintToken
+        host.post {
+            if (token != hintToken) return@post
+            runHint(token, x1, y1, x2, y2, sq)
+        }
+    }
+
     fun remove() {
+        hintToken++
+        clearHintView()
         val view = root ?: return
         runCatching { wm.removeView(view) }
         root = null
         label = null
         lp = null
+    }
+
+    private fun runHint(token: Int, x1: Float, y1: Float, x2: Float, y2: Float, sq: Float) {
+        clearHintView()
+        val d = (sq * 0.46f).toInt().coerceIn(dp(22), dp(72))
+        val dot = DotView(ctx)
+        val params = WindowManager.LayoutParams(
+            d,
+            d,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        )
+        params.gravity = Gravity.TOP or Gravity.START
+        params.alpha = 0.75f
+        if (Build.VERSION.SDK_INT >= 28) {
+            params.layoutInDisplayCutoutMode =
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
+        placeDot(dot, params, x1, y1, 0.15f, 0)
+        if (runCatching { wm.addView(dot, params) }.isFailure) return
+        hintView = dot
+        hintLp = params
+        val anim = ValueAnimator.ofFloat(0f, 1f)
+        anim.duration = 1100L
+        anim.addUpdateListener { value ->
+            if (token != hintToken) return@addUpdateListener
+            val t = value.animatedValue as Float
+            val grow = (t / 0.16f).coerceIn(0f, 1f)
+            val travel = ((t - 0.22f) / 0.56f).coerceIn(0f, 1f)
+            val ease = travel * travel * (3f - 2f * travel)
+            val x = x1 + (x2 - x1) * ease
+            val y = y1 + (y2 - y1) * ease
+            val fade = if (t < 0.82f) 1f else (1f - (t - 0.82f) / 0.18f).coerceIn(0f, 1f)
+            placeDot(dot, params, x, y, grow, (255f * fade).toInt())
+            runCatching { wm.updateViewLayout(dot, params) }
+        }
+        anim.addListener(object : AnimatorListenerAdapter() {
+            override fun onAnimationEnd(animation: Animator) {
+                if (token == hintToken) clearHintView()
+            }
+        })
+        hintAnim = anim
+        anim.start()
+    }
+
+    private fun placeDot(dot: DotView, params: WindowManager.LayoutParams, x: Float, y: Float, grow: Float, ink: Int) {
+        dot.grow = grow
+        dot.ink = ink
+        params.x = (x - params.width / 2f).toInt()
+        params.y = (y - params.height / 2f).toInt()
+        dot.invalidate()
+    }
+
+    private fun clearHintView() {
+        val anim = hintAnim
+        val view = hintView
+        hintAnim = null
+        hintView = null
+        hintLp = null
+        anim?.cancel()
+        if (view != null) {
+            runCatching { wm.removeView(view) }
+        }
     }
 
     private fun sideLabel(): String {
@@ -300,5 +389,30 @@ class FloatingWindow(
 
     private fun dp(v: Int): Int {
         return (v * ctx.resources.displayMetrics.density).toInt()
+    }
+
+    private class DotView(ctx: Context) : View(ctx) {
+        var grow = 1f
+        var ink = 255
+        private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#F5C518")
+            style = Paint.Style.FILL
+        }
+        private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            style = Paint.Style.STROKE
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val cx = width / 2f
+            val cy = height / 2f
+            val r = minOf(cx, cy) * 0.78f * grow.coerceIn(0f, 1f)
+            if (r <= 1f || ink <= 0) return
+            fill.alpha = (ink * 0.9f).toInt()
+            ring.alpha = ink
+            ring.strokeWidth = r * 0.16f
+            canvas.drawCircle(cx, cy, r, fill)
+            canvas.drawCircle(cx, cy, r, ring)
+        }
     }
 }
