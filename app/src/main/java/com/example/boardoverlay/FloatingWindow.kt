@@ -199,7 +199,7 @@ class FloatingWindow(
         val row2 = LinearLayout(ctx)
         row2.orientation = LinearLayout.HORIZONTAL
         val field = EditText(ContextThemeWrapper(ctx, android.R.style.Theme_DeviceDefault))
-        field.hint = "e7-e5"
+        field.hint = "ход соперника, e7-e5"
         field.setHintTextColor(Color.parseColor("#88FFFFFF"))
         field.setTextColor(Color.WHITE)
         field.textSize = 16f
@@ -219,7 +219,7 @@ class FloatingWindow(
             }
         }
         input = field
-        val ok = chip("Он")
+        val ok = chip("Ответ")
         ok.setOnClickListener { submitMove(field.text.toString(), field) }
         row2.addView(field)
         row2.addView(ok)
