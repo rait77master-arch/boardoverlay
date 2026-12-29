@@ -70,12 +70,12 @@ class FloatingWindow(
         layout.elevation = dp(8).toFloat()
         layout.outlineProvider = ViewOutlineProvider.BACKGROUND
         layout.clipToOutline = true
-        layout.setPadding(dp(12), dp(12), dp(12), dp(8))
+        layout.setPadding(dp(3), dp(3), dp(3), dp(3))
 
         val top = FrameLayout(ctx)
         top.layoutParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
-            dp(64)
+            dp(40)
         )
 
         val mark = View(ctx)
@@ -87,10 +87,10 @@ class FloatingWindow(
 
         val text = TextView(ctx)
         text.text = "…"
-        text.textSize = 22f
+        text.textSize = 16f
         text.setTypeface(Typeface.DEFAULT_BOLD)
         text.gravity = Gravity.CENTER
-        text.setPadding(dp(48), 0, dp(48), 0)
+        text.setPadding(dp(28), 0, dp(36), 0)
         val textLp = FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT,
             FrameLayout.LayoutParams.MATCH_PARENT
@@ -100,9 +100,9 @@ class FloatingWindow(
 
         val chev = TextView(ctx)
         chev.text = "▾"
-        chev.textSize = 22f
+        chev.textSize = 16f
         chev.gravity = Gravity.CENTER
-        val chevLp = FrameLayout.LayoutParams(dp(42), dp(42))
+        val chevLp = FrameLayout.LayoutParams(dp(32), dp(32))
         chevLp.gravity = Gravity.CENTER_VERTICAL or Gravity.END
         chevLp.marginEnd = dp(4)
         chev.layoutParams = chevLp
@@ -138,8 +138,8 @@ class FloatingWindow(
         root = layout
 
         val params = WindowManager.LayoutParams(
-            dp(300),
-            dp(88),
+            dp(176),
+            dp(46),
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
@@ -216,8 +216,8 @@ class FloatingWindow(
         if (open == expanded && heightAnim?.isRunning != true) return
         heightAnim?.cancel()
         expanded = open
-        val from = if (params.height > 0) params.height else dp(88)
-        val to = if (open) dp(300) else dp(88)
+        val from = if (params.height > 0) params.height else dp(46)
+        val to = if (open) dp(252) else dp(46)
         if (open) {
             sheet.visibility = View.VISIBLE
         }
@@ -239,7 +239,7 @@ class FloatingWindow(
                     sheet.visibility = View.GONE
                     sheet.alpha = 0f
                     chevron?.rotation = 0f
-                    params.height = dp(88)
+                    params.height = dp(46)
                     runCatching { wm.updateViewLayout(view, params) }
                 } else {
                     sheet.alpha = 1f
@@ -277,10 +277,7 @@ class FloatingWindow(
                     uiPrefs.edit().putInt("x", p.x).putInt("y", p.y).apply()
                     val moved = abs(event.rawX - downRawX) > 8f || abs(event.rawY - downRawY) > 8f
                     if (!moved) {
-                        val arrow = chevron
-                        if (arrow != null && hit(arrow, event.rawX, event.rawY)) {
-                            setExpanded(!expanded)
-                        }
+                        setExpanded(!expanded)
                     }
                     true
                 }
@@ -318,7 +315,7 @@ class FloatingWindow(
         message?.setTextColor(bg)
         val arrow = chevron
         if (arrow != null) {
-            arrow.background = rounded(bg, 21, null)
+            arrow.background = rounded(bg, 16, null)
             arrow.setTextColor(fg)
         }
         val sheet = panel
