@@ -62,39 +62,9 @@ class FloatingWindow(
 
         val scan = chip("Скан")
         scan.setOnClickListener { onScan() }
-        val typing = chip("Ввод")
-        typing.setOnClickListener { onMode?.invoke() }
-
-        val gear = chip("⚙")
-        val side = chip(sideLabel())
-        val corners = chip("Углы")
-        side.visibility = View.GONE
-        corners.visibility = View.GONE
-        side.setOnClickListener {
-            val prefs = ctx.getSharedPreferences("cal", Context.MODE_PRIVATE)
-            val next = !prefs.getBoolean("playWhite", true)
-            prefs.edit().putBoolean("playWhite", next).commit()
-            side.text = if (next) "Белые" else "Чёрные"
-            onSide?.invoke()
-        }
-        corners.setOnClickListener {
-            val intent = Intent(ctx, CalibrationActivity::class.java)
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            runCatching { ctx.startActivity(intent) }
-        }
-        gear.setOnClickListener {
-            menu = !menu
-            val vis = if (menu) View.VISIBLE else View.GONE
-            side.visibility = vis
-            corners.visibility = vis
-        }
 
         layout.addView(text)
         layout.addView(scan)
-        layout.addView(typing)
-        layout.addView(gear)
-        layout.addView(side)
-        layout.addView(corners)
 
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -134,14 +104,6 @@ class FloatingWindow(
                     val moved = abs(event.rawX - downRawX) > 8f || abs(event.rawY - downRawY) > 8f
                     if (!moved && hit(scan, event.rawX, event.rawY)) {
                         scan.performClick()
-                    } else if (!moved && hit(typing, event.rawX, event.rawY)) {
-                        typing.performClick()
-                    } else if (!moved && hit(gear, event.rawX, event.rawY)) {
-                        gear.performClick()
-                    } else if (!moved && hit(side, event.rawX, event.rawY)) {
-                        side.performClick()
-                    } else if (!moved && hit(corners, event.rawX, event.rawY)) {
-                        corners.performClick()
                     }
                     true
                 }

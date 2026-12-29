@@ -11,6 +11,8 @@ class BoardReader(private val ctx: Context) {
     private val prefs = ctx.getSharedPreferences("cal", Context.MODE_PRIVATE)
     private val templates: List<Pair<String, IntArray>> = loadTemplates()
     private val cellPx = IntArray(32 * 32)
+    private var misses = 0
+    private val calLock = Any()
 
     fun calibrated(): Boolean {
         return prefs.getFloat("sq", 0f) > 0f
@@ -21,6 +23,12 @@ class BoardReader(private val ctx: Context) {
     }
 
     fun autoCalibrate(bmp: Bitmap): String {
+        synchronized(calLock) {
+            return calibrateLocked(bmp)
+        }
+    }
+
+    private fun calibrateLocked(bmp: Bitmap): String {
         if (bmp.isRecycled || bmp.width < 80 || bmp.height < 80) {
             return "нет кадра"
         }
@@ -46,7 +54,9 @@ class BoardReader(private val ctx: Context) {
         val rh = (baseSq * 8 + pad * 2).coerceAtMost(bmp.height - rt)
         val coarseBox = Box(baseLeft.toFloat(), baseTop.toFloat(), baseSq.toFloat())
         if (rw < baseSq * 8 || rh < baseSq * 8) {
-            save(coarseBox.left, coarseBox.top, coarseBox.sq)
+            val snapped = refine(bmp, coarseBox)
+            save(snapped.left, snapped.top, snapped.sq)
+            misses = 0
             return "доска найдена"
         }
         val region = IntArray(rw * rh)
@@ -70,7 +80,9 @@ class BoardReader(private val ctx: Context) {
             null
         }
         val chosen = chooseBox(bmp, coarseBox, fineBox)
-        save(chosen.left, chosen.top, chosen.sq)
+        val snapped = refine(bmp, chosen)
+        save(snapped.left, snapped.top, snapped.sq)
+        misses = 0
         return "доска найдена"
     }
 
@@ -78,10 +90,29 @@ class BoardReader(private val ctx: Context) {
         if (!calibrated() || !hasTemplates() || bmp.isRecycled) {
             return null
         }
-        val left = prefs.getFloat("left", 0f)
-        val top = prefs.getFloat("top", 0f)
-        val sq = prefs.getFloat("sq", 0f)
-        return inspect(bmp, Box(left, top, sq), cellPx).fen
+        synchronized(calLock) {
+            val left = prefs.getFloat("left", 0f)
+            val top = prefs.getFloat("top", 0f)
+            val sq = prefs.getFloat("sq", 0f)
+            val box = Box(left, top, sq)
+            val seen = inspect(bmp, box, cellPx)
+            if (seen.fen != null) {
+                misses = 0
+                return seen.fen
+            }
+            misses++
+            if (misses < 2) {
+                return null
+            }
+            misses = 0
+            calibrateLocked(bmp)
+            val again = Box(
+                prefs.getFloat("left", 0f),
+                prefs.getFloat("top", 0f),
+                prefs.getFloat("sq", 0f)
+            )
+            return inspect(bmp, again, cellPx).fen
+        }
     }
 
     private data class Box(val left: Float, val top: Float, val sq: Float)
@@ -141,6 +172,57 @@ class BoardReader(private val ctx: Context) {
             }
         }
         return Seen(BoardMath.buildFen(grid, blackToMove = !playWhite), pieces)
+    }
+
+    private fun refine(bmp: Bitmap, start: Box): Box {
+        val buf = IntArray(32 * 32)
+        val startRank = rank(inspect(bmp, start, buf))
+        if (startRank >= 1000) {
+            return start
+        }
+        val wide = searchAround(bmp, start, buf, start, startRank, 16, 8, 6, 3)
+        val tight = searchAround(bmp, wide.first, buf, wide.first, wide.second, 4, 2, 2, 2)
+        return tight.first
+    }
+
+    private fun searchAround(
+        bmp: Bitmap,
+        origin: Box,
+        buf: IntArray,
+        seed: Box,
+        seedRank: Int,
+        span: Int,
+        step: Int,
+        sqSpan: Int,
+        sqStep: Int
+    ): Pair<Box, Int> {
+        var best = seed
+        var bestRank = seedRank
+        var ds = -sqSpan
+        while (ds <= sqSpan) {
+            var dy = -span
+            while (dy <= span) {
+                var dx = -span
+                while (dx <= span) {
+                    val box = Box(origin.left + dx, origin.top + dy, origin.sq + ds)
+                    if (box.sq >= 40f && box.left >= -8f && box.top >= -8f) {
+                        val value = rank(inspect(bmp, box, buf))
+                        if (value > bestRank) {
+                            bestRank = value
+                            best = box
+                        }
+                    }
+                    dx += step
+                }
+                dy += step
+            }
+            ds += sqStep
+        }
+        return best to bestRank
+    }
+
+    private fun rank(seen: Seen): Int {
+        return if (seen.fen == null) seen.pieces else 1000 + seen.pieces
     }
 
     private fun save(left: Float, top: Float, sq: Float) {
