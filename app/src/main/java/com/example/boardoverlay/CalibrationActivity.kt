@@ -61,7 +61,13 @@ class CalibrationActivity : AppCompatActivity() {
             tap = 1
             return
         }
-        val sq = abs(bx - x1) / 8f
+        if (bx <= x1 || by <= y1) {
+            return
+        }
+        val sq = (abs(bx - x1) + abs(by - y1)) / 16f
+        if (sq < 8f) {
+            return
+        }
         getSharedPreferences("cal", MODE_PRIVATE)
             .edit()
             .putFloat("left", x1)

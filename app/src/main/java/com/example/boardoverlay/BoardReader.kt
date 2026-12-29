@@ -9,9 +9,8 @@ import kotlin.math.roundToInt
 class BoardReader(private val ctx: Context) {
 
     private val prefs = ctx.getSharedPreferences("cal", Context.MODE_PRIVATE)
-    private val templates: List<Pair<String, Bitmap>> = loadTemplates()
-    private val pixA = IntArray(32 * 32)
-    private val pixB = IntArray(32 * 32)
+    private val templates: List<Pair<String, IntArray>> = loadTemplates()
+    private val cellPx = IntArray(32 * 32)
 
     fun calibrated(): Boolean {
         return prefs.getFloat("sq", 0f) > 0f
@@ -95,6 +94,7 @@ class BoardReader(private val ctx: Context) {
         if (side <= 0) {
             return null
         }
+        val playWhite = prefs.getBoolean("playWhite", true)
         val grid = Array(8) { CharArray(8) { ' ' } }
         for (rank in 0 until 8) {
             for (file in 0 until 8) {
@@ -106,7 +106,8 @@ class BoardReader(private val ctx: Context) {
                 } else {
                     Bitmap.createScaledBitmap(cell, 32, 32, true)
                 }
-                val piece = match(sized)
+                sized.getPixels(cellPx, 0, 32, 0, 0, 32, 32)
+                val piece = BoardMath.matchName(cellPx, templates)
                 if (sized !== cell && sized !== bmp) {
                     sized.recycle()
                 }
@@ -114,11 +115,13 @@ class BoardReader(private val ctx: Context) {
                     cell.recycle()
                 }
                 if (piece != null) {
-                    grid[rank][file] = piece
+                    val chessFile = if (playWhite) file else 7 - file
+                    val chessRank = if (playWhite) rank else 7 - rank
+                    grid[chessRank][chessFile] = BoardMath.fenChar(piece)
                 }
             }
         }
-        return buildFen(grid)
+        return BoardMath.buildFen(grid, blackToMove = !playWhite)
     }
 
     private fun save(left: Float, top: Float, sq: Float) {
@@ -190,7 +193,7 @@ class BoardReader(private val ctx: Context) {
         if (left + sq * 8 > width || top + sq * 8 > height) {
             return 0
         }
-        val inset = (sq * 0.22f).toInt().coerceAtLeast(1)
+        val inset = (sq * 0.04f).toInt().coerceAtLeast(2)
         if (inset * 2 >= sq) {
             return 0
         }
@@ -204,26 +207,11 @@ class BoardReader(private val ctx: Context) {
             for (file in 0 until 8) {
                 val x0 = left + file * sq
                 val y0 = top + rank * sq
-                var r = 0
-                var g = 0
-                var b = 0
-                var n = 0
-                val xs = intArrayOf(x0 + inset, x0 + sq - 1 - inset)
-                val ys = intArrayOf(y0 + inset, y0 + sq - 1 - inset)
-                for (yy in ys) {
-                    val row = yy * width
-                    for (xx in xs) {
-                        val c = px[row + xx]
-                        r += (c shr 16) and 0xFF
-                        g += (c shr 8) and 0xFF
-                        b += c and 0xFF
-                        n++
-                    }
-                }
+                val color = BoardMath.perimeterColor(px, width, x0, y0, sq) ?: return 0
                 val i = rank * 8 + file
-                sr[i] = r / n
-                sg[i] = g / n
-                sb[i] = b / n
+                sr[i] = (color shr 16) and 0xFF
+                sg[i] = (color shr 8) and 0xFF
+                sb[i] = color and 0xFF
                 if ((rank + file) and 1 == 0) {
                     er += sr[i]
                     eg += sg[i]
@@ -269,12 +257,12 @@ class BoardReader(private val ctx: Context) {
         return contrast * 2 - avg
     }
 
-    private fun loadTemplates(): List<Pair<String, Bitmap>> {
+    private fun loadTemplates(): List<Pair<String, IntArray>> {
         val names = arrayOf(
             "wK", "wQ", "wR", "wB", "wN", "wP",
             "bK", "bQ", "bR", "bB", "bN", "bP"
         )
-        val out = ArrayList<Pair<String, Bitmap>>(names.size)
+        val out = ArrayList<Pair<String, IntArray>>(names.size)
         val opts = BitmapFactory.Options()
         opts.inScaled = false
         opts.inPreferredConfig = Bitmap.Config.ARGB_8888
@@ -293,7 +281,12 @@ class BoardReader(private val ctx: Context) {
                 }
                 s
             }
-            out.add(name to scaled)
+            val px = IntArray(32 * 32)
+            scaled.getPixels(px, 0, 32, 0, 0, 32, 32)
+            if (!scaled.isRecycled) {
+                scaled.recycle()
+            }
+            out.add(name to px)
         }
         return out
     }
@@ -324,120 +317,5 @@ class BoardReader(private val ctx: Context) {
             return null
         }
         return Bitmap.createBitmap(bmp, cx, cy, cw, ch)
-    }
-
-    private fun match(cell: Bitmap): Char? {
-        if (cell.width != 32 || cell.height != 32) {
-            return null
-        }
-        cell.getPixels(pixA, 0, 32, 0, 0, 32, 32)
-        val bg = cornerColor(pixA)
-        var best = Double.MAX_VALUE
-        var bestName: String? = null
-        for ((name, tmpl) in templates) {
-            if (tmpl.isRecycled || tmpl.width != 32 || tmpl.height != 32) {
-                continue
-            }
-            tmpl.getPixels(pixB, 0, 32, 0, 0, 32, 32)
-            var sum = 0L
-            var ink = 0
-            var hit = 0
-            for (i in 0 until 32 * 32) {
-                val tb = pixB[i]
-                val alpha = (tb ushr 24) and 0xFF
-                if (alpha < 160) {
-                    continue
-                }
-                ink++
-                val ca = pixA[i]
-                val dr = abs(((ca shr 16) and 0xFF) - ((tb shr 16) and 0xFF))
-                val dg = abs(((ca shr 8) and 0xFF) - ((tb shr 8) and 0xFF))
-                val db = abs((ca and 0xFF) - (tb and 0xFF))
-                sum += dr + dg + db
-                val cbg = abs(((ca shr 16) and 0xFF) - ((bg shr 16) and 0xFF)) +
-                    abs(((ca shr 8) and 0xFF) - ((bg shr 8) and 0xFF)) +
-                    abs((ca and 0xFF) - (bg and 0xFF))
-                if (cbg > 70) {
-                    hit++
-                }
-            }
-            if (ink < 40) {
-                continue
-            }
-            val color = sum.toDouble() / (ink * 3.0)
-            val cover = hit.toDouble() / ink
-            if (cover < 0.35) {
-                continue
-            }
-            val score = color + (1.0 - cover) * 20.0
-            if (score < best) {
-                best = score
-                bestName = name
-            }
-        }
-        val name = bestName ?: return null
-        if (best >= 42.0) {
-            return null
-        }
-        return fenChar(name)
-    }
-
-    private fun cornerColor(px: IntArray): Int {
-        val idx = intArrayOf(0, 31, 31 * 32, 31 * 32 + 31)
-        var r = 0
-        var g = 0
-        var b = 0
-        for (i in idx) {
-            val c = px[i]
-            r += (c shr 16) and 0xFF
-            g += (c shr 8) and 0xFF
-            b += c and 0xFF
-        }
-        return (r / 4 shl 16) or (g / 4 shl 8) or (b / 4)
-    }
-
-    private fun fenChar(name: String): Char {
-        return when (name) {
-            "wK" -> 'K'
-            "wQ" -> 'Q'
-            "wR" -> 'R'
-            "wB" -> 'B'
-            "wN" -> 'N'
-            "wP" -> 'P'
-            "bK" -> 'k'
-            "bQ" -> 'q'
-            "bR" -> 'r'
-            "bB" -> 'b'
-            "bN" -> 'n'
-            "bP" -> 'p'
-            else -> ' '
-        }
-    }
-
-    private fun buildFen(grid: Array<CharArray>): String {
-        val body = StringBuilder()
-        for (rank in 0 until 8) {
-            if (rank > 0) {
-                body.append('/')
-            }
-            var empty = 0
-            for (file in 0 until 8) {
-                val c = grid[rank][file]
-                if (c == ' ') {
-                    empty++
-                } else {
-                    if (empty > 0) {
-                        body.append(empty)
-                        empty = 0
-                    }
-                    body.append(c)
-                }
-            }
-            if (empty > 0) {
-                body.append(empty)
-            }
-        }
-        body.append(" w - - 0 1")
-        return body.toString()
     }
 }

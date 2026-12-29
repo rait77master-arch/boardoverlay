@@ -58,10 +58,11 @@ class App : Application() {
         }
 
         fun hasDump(ctx: android.content.Context): Boolean {
-            return listOf("crash.txt", "native_steps.txt", "steps.txt").any { name ->
-                val file = File(ctx.filesDir, name)
-                file.exists() && file.length() > 0L
-            }
+            val crash = File(ctx.filesDir, "crash.txt")
+            if (crash.exists() && crash.length() > 0L) return true
+            val native = File(ctx.filesDir, "native_steps.txt")
+            if (!native.exists() || native.length() == 0L) return false
+            return runCatching { native.readText().contains("SIGNAL") }.getOrDefault(false)
         }
 
         fun clearDump(ctx: android.content.Context) {

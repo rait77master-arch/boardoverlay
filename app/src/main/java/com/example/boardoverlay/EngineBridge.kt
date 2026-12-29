@@ -104,6 +104,11 @@ class EngineBridge(private val ctx: Context) {
     fun bestMove(fen: String, depth: Int = 12): String? {
         synchronized(lock) {
             if (!readyFlag) return null
+            if (!BoardMath.safeFen(fen)) {
+                Log.d(TAG, "bestMove skipped: bad fen")
+                App.step(ctx, "bestMove skipped: bad fen")
+                return null
+            }
             App.step(ctx, "bestMove start")
             return try {
                 recent.clear()
