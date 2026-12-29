@@ -1,31 +1,14 @@
-package com.example.boardoverlay
-
 import android.Manifest
 import android.content.Intent
-import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 
 class MainActivity : AppCompatActivity() {
 
-    private var projectionRequested = false
-
-    private val captureLauncher = registerForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        val data = result.data
-        if (result.resultCode == RESULT_OK && data != null) {
-            val service = Intent(this, OverlayService::class.java)
-            service.putExtra("code", result.resultCode)
-            service.putExtra("data", data)
-            startForegroundService(service)
-        }
-        finish()
-    }
+    private var started = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -46,11 +29,13 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (!Settings.canDrawOverlays(this) || projectionRequested) {
+        if (!Settings.canDrawOverlays(this) || started) {
             return
         }
-        projectionRequested = true
-        val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-        captureLauncher.launch(manager.createScreenCaptureIntent())
+        started = true
+        val service = Intent(this, OverlayService::class.java)
+        service.putExtra("manual", true)
+        startForegroundService(service)
+        finish()
     }
 }

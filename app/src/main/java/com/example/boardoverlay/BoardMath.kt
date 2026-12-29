@@ -230,11 +230,77 @@ object BoardMath {
         return "$from-$to $piece"
     }
 
+    fun parseMove(raw: String, whiteToMove: Boolean): String? {
+        var s = raw.trim().lowercase()
+            .replace('–', '-')
+            .replace('—', '-')
+            .replace('→', '-')
+            .replace(" ", "")
+            .replace("=", "")
+        if (s.isEmpty()) return null
+        when (s) {
+            "o-o", "0-0", "oo" -> return if (whiteToMove) "e1g1" else "e8g8"
+            "o-o-o", "0-0-0", "ooo" -> return if (whiteToMove) "e1c1" else "e8c8"
+        }
+        val promo = when {
+            s.endsWith("ферзь") -> 'q'
+            s.endsWith("ладья") -> 'r'
+            s.endsWith("слон") -> 'b'
+            s.endsWith("конь") -> 'n'
+            else -> null
+        }
+        if (promo != null) {
+            s = when {
+                s.endsWith("ферзь") -> s.removeSuffix("ферзь")
+                s.endsWith("ладья") -> s.removeSuffix("ладья")
+                s.endsWith("слон") -> s.removeSuffix("слон")
+                else -> s.removeSuffix("конь")
+            }
+        }
+        val letterPromo = if (promo == null && s.isNotEmpty() && s.last() in "qrbn") {
+            val ch = s.last()
+            val body = s.dropLast(1)
+            val looksLikeMove = if (body.contains('-')) {
+                val parts = body.split('-')
+                parts.size == 2 && parts[0].length == 2 && parts[1].length == 2
+            } else {
+                body.length == 4
+            }
+            if (looksLikeMove) {
+                s = body
+                ch
+            } else {
+                null
+            }
+        } else {
+            promo
+        }
+        val from: String
+        val to: String
+        if (s.contains('-')) {
+            val parts = s.split('-')
+            if (parts.size != 2) return null
+            from = parts[0]
+            to = parts[1]
+        } else if (s.length == 4) {
+            from = s.substring(0, 2)
+            to = s.substring(2, 4)
+        } else {
+            return null
+        }
+        if (!squareOk(from) || !squareOk(to)) return null
+        return if (letterPromo != null) "$from$to$letterPromo" else "$from$to"
+    }
+
     fun screenSquares(uci: String, playWhite: Boolean): Pair<Pair<Int, Int>, Pair<Int, Int>>? {
         if (uci.length < 4) return null
         val from = chessSquare(uci[0], uci[1]) ?: return null
         val to = chessSquare(uci[2], uci[3]) ?: return null
         return screenOf(from, playWhite) to screenOf(to, playWhite)
+    }
+
+    private fun squareOk(s: String): Boolean {
+        return s.length == 2 && s[0] in 'a'..'h' && s[1] in '1'..'8'
     }
 
     private fun chessSquare(fileCh: Char, rankCh: Char): Pair<Int, Int>? {

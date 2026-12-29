@@ -9,10 +9,14 @@ import android.graphics.Path
 import android.graphics.PixelFormat
 import android.os.Build
 import android.util.DisplayMetrics
+import android.view.ContextThemeWrapper
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import kotlin.math.abs
@@ -22,7 +26,10 @@ import kotlin.math.sin
 
 class FloatingWindow(
     private val ctx: Context,
-    private val onScan: () -> Unit
+    private val onScan: () -> Unit = {},
+    private val onOpponent: ((String) -> Unit)? = null,
+    private val onReset: (() -> Unit)? = null,
+    private val onSide: (() -> Unit)? = null
 ) {
 
     class Arrow(val x1: Float, val y1: Float, val x2: Float, val y2: Float)
@@ -32,9 +39,14 @@ class FloatingWindow(
     private var label: TextView? = null
     private var lp: WindowManager.LayoutParams? = null
     private var arrowView: ArrowView? = null
+    private var input: EditText? = null
     private var menu = false
 
     fun show() {
+        if (onOpponent != null) {
+            showManual()
+            return
+        }
         val arrow = ArrowView(ctx)
         val arrowWindow = makeArrowParams()
         arrowView = arrow
@@ -66,6 +78,7 @@ class FloatingWindow(
             val next = !prefs.getBoolean("playWhite", true)
             prefs.edit().putBoolean("playWhite", next).commit()
             side.text = if (next) "Белые" else "Чёрные"
+            onSide?.invoke()
         }
         corners.setOnClickListener {
             val intent = Intent(ctx, CalibrationActivity::class.java)
@@ -137,6 +150,123 @@ class FloatingWindow(
             }
         }
         runCatching { wm.addView(layout, params) }
+    }
+
+    fun clearMove() {
+        input?.post { input?.text?.clear() }
+    }
+
+    private fun showManual() {
+        val layout = LinearLayout(ctx)
+        layout.orientation = LinearLayout.VERTICAL
+        layout.setBackgroundColor(Color.parseColor("#E61A1A1A"))
+        val pad = dp(8)
+        layout.setPadding(pad, pad, pad, pad)
+
+        val row1 = LinearLayout(ctx)
+        row1.orientation = LinearLayout.HORIZONTAL
+        val text = TextView(ctx)
+        text.setTextColor(Color.WHITE)
+        text.textSize = 18f
+        text.setPadding(dp(6), dp(4), dp(10), dp(4))
+        text.text = "…"
+        label = text
+
+        val gear = chip("⚙")
+        val side = chip(sideLabel())
+        val reset = chip("Новая")
+        side.visibility = View.GONE
+        reset.visibility = View.GONE
+        side.setOnClickListener {
+            val prefs = ctx.getSharedPreferences("cal", Context.MODE_PRIVATE)
+            val next = !prefs.getBoolean("playWhite", true)
+            prefs.edit().putBoolean("playWhite", next).commit()
+            side.text = if (next) "Белые" else "Чёрные"
+            onSide?.invoke()
+        }
+        reset.setOnClickListener { onReset?.invoke() }
+        gear.setOnClickListener {
+            menu = !menu
+            val vis = if (menu) View.VISIBLE else View.GONE
+            side.visibility = vis
+            reset.visibility = vis
+        }
+        row1.addView(text)
+        row1.addView(gear)
+        row1.addView(side)
+        row1.addView(reset)
+
+        val row2 = LinearLayout(ctx)
+        row2.orientation = LinearLayout.HORIZONTAL
+        val field = EditText(ContextThemeWrapper(ctx, android.R.style.Theme_DeviceDefault))
+        field.hint = "e7-e5"
+        field.setHintTextColor(Color.parseColor("#88FFFFFF"))
+        field.setTextColor(Color.WHITE)
+        field.textSize = 16f
+        field.setSingleLine(true)
+        field.setBackgroundColor(Color.parseColor("#FF2A2A2A"))
+        field.setPadding(dp(10), dp(6), dp(10), dp(6))
+        field.minEms = 5
+        field.imeOptions = EditorInfo.IME_ACTION_DONE
+        field.inputType = android.text.InputType.TYPE_CLASS_TEXT or
+            android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        field.setOnEditorActionListener { v, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_DONE || actionId == EditorInfo.IME_ACTION_GO) {
+                submitMove(v.text.toString(), v)
+                true
+            } else {
+                false
+            }
+        }
+        input = field
+        val ok = chip("Он")
+        ok.setOnClickListener { submitMove(field.text.toString(), field) }
+        row2.addView(field)
+        row2.addView(ok)
+        layout.addView(row1)
+        layout.addView(row2)
+
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_SECURE,
+            PixelFormat.TRANSLUCENT
+        )
+        params.gravity = Gravity.TOP or Gravity.START
+        params.x = 20
+        params.y = 180
+        params.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN
+        lp = params
+        root = layout
+
+        var offsetX = 0f
+        var offsetY = 0f
+        text.setOnTouchListener { _, event ->
+            val p = lp ?: return@setOnTouchListener false
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    offsetX = event.rawX - p.x
+                    offsetY = event.rawY - p.y
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    p.x = (event.rawX - offsetX).toInt()
+                    p.y = (event.rawY - offsetY).toInt()
+                    runCatching { wm.updateViewLayout(layout, p) }
+                    true
+                }
+                else -> true
+            }
+        }
+        runCatching { wm.addView(layout, params) }
+    }
+
+    private fun submitMove(text: String, field: View) {
+        val imm = ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+        imm.hideSoftInputFromWindow(field.windowToken, 0)
+        onOpponent?.invoke(text)
     }
 
     fun update(s: String, arrow: Arrow? = null) {

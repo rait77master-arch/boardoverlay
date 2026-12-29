@@ -138,6 +138,42 @@ class EngineBridge(private val ctx: Context) {
         }
     }
 
+    fun bestFromMoves(moves: List<String>, depth: Int = 12): String? {
+        synchronized(lock) {
+            if (!readyFlag) return null
+            App.step(ctx, "bestFromMoves n=${moves.size}")
+            return try {
+                recent.clear()
+                if (moves.isEmpty()) {
+                    send("position startpos")
+                } else {
+                    send("position startpos moves " + moves.joinToString(" "))
+                }
+                send("go depth $depth")
+                val line = waitLine({ it.startsWith("bestmove") }, 15_000L)
+                if (line == null) {
+                    try {
+                        send("stop")
+                    } catch (_: Exception) {
+                    }
+                    waitLine({ it.startsWith("bestmove") }, 2_000L)
+                    App.step(ctx, "bestFromMoves rc=null")
+                    null
+                } else {
+                    val mv = line.split(Regex("\\s+")).getOrNull(1)
+                    val out = if (mv.isNullOrBlank() || mv == "(none)") null else mv
+                    App.step(ctx, "bestFromMoves rc=${out ?: "null"}")
+                    out
+                }
+            } catch (e: Exception) {
+                lastError = "jni: ${e.javaClass.simpleName}: ${e.message}"
+                readyFlag = false
+                App.step(ctx, "bestFromMoves fail ${e.message}")
+                null
+            }
+        }
+    }
+
     fun stop() {
         synchronized(lock) {
             readyFlag = false

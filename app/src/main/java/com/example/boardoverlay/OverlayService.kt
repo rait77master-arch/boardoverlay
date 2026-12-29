@@ -30,21 +30,27 @@ class OverlayService : Service() {
     private var sentFen: String? = null
     private var shownMove: String? = null
 
+    private val gameLock = Any()
+    private val ply = ArrayList<String>()
+    private var ours: String? = null
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         App.step(this, "OverlayService.onStartCommand start")
         AppUpdater.check(this)
         if (App.hasDump(this)) {
             startActivity(Intent(this, CrashActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
-        if (intent == null || !intent.hasExtra("code") || !intent.hasExtra("data")) {
-            return START_NOT_STICKY
+        val incoming = intent
+        if (incoming == null || incoming.getBooleanExtra("manual", false) || !incoming.hasExtra("data")) {
+            startManual()
+            return START_STICKY
         }
-        val code = intent.getIntExtra("code", 0)
+        val code = incoming.getIntExtra("code", 0)
         val data = if (Build.VERSION.SDK_INT >= 33) {
-            intent.getParcelableExtra("data", Intent::class.java)
+            incoming.getParcelableExtra("data", Intent::class.java)
         } else {
             @Suppress("DEPRECATION")
-            intent.getParcelableExtra<Intent>("data")
+            incoming.getParcelableExtra<Intent>("data")
         }
         if (data == null) {
             return START_NOT_STICKY
@@ -100,7 +106,7 @@ class OverlayService : Service() {
 
         val reader = BoardReader(this)
         lateinit var win: FloatingWindow
-        win = FloatingWindow(this) {
+        win = FloatingWindow(this, onScan = {
             val src = FrameHolder.last
             if (src == null || src.isRecycled) {
                 win.update("нет кадра")
@@ -136,7 +142,7 @@ class OverlayService : Service() {
                 name = "board-scan"
                 start()
             }
-        }
+        })
         win.show()
         win.update("engine: init...")
         window = win
@@ -164,6 +170,171 @@ class OverlayService : Service() {
         capture = cap
         cap.start()
         return START_NOT_STICKY
+    }
+
+    private fun startManual() {
+        startNote(special = true)
+        stopLoop()
+        window?.remove()
+        window = null
+        capture?.stop()
+        capture = null
+        engine?.stop()
+        synchronized(gameLock) {
+            ply.clear()
+            ours = null
+        }
+        val eng = EngineBridge(this)
+        eng.start()
+        engine = eng
+        lateinit var win: FloatingWindow
+        win = FloatingWindow(
+            ctx = this,
+            onOpponent = { text -> onOpponentMove(text, eng, win) },
+            onReset = { resetGame(eng, win) },
+            onSide = { resetGame(eng, win) }
+        )
+        win.show()
+        win.update("engine: init...")
+        window = win
+        awaitEngine(eng, win)
+    }
+
+    private fun startNote(special: Boolean) {
+        val manager = getSystemService(NotificationManager::class.java)
+        val channel = NotificationChannel("chess", "chess", NotificationManager.IMPORTANCE_LOW)
+        manager.createNotificationChannel(channel)
+        val notification = Notification.Builder(this, "chess")
+            .setSmallIcon(android.R.drawable.ic_menu_view)
+            .setContentTitle("BoardOverlay")
+            .setContentText("ход")
+            .setOngoing(true)
+            .build()
+        if (special && Build.VERSION.SDK_INT >= 34) {
+            startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        } else if (!special && Build.VERSION.SDK_INT >= 29) {
+            startForeground(
+                1,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+            )
+        } else {
+            startForeground(1, notification)
+        }
+    }
+
+    private fun awaitEngine(eng: EngineBridge, win: FloatingWindow) {
+        Thread {
+            val deadline = System.currentTimeMillis() + 90_000L
+            while (System.currentTimeMillis() < deadline) {
+                if (eng.ready()) {
+                    compute(eng, win)
+                    return@Thread
+                }
+                val err = eng.lastError
+                if (err != null && err != "запуск") {
+                    win.update(err)
+                    return@Thread
+                }
+                win.update("engine: init...")
+                try {
+                    Thread.sleep(300)
+                } catch (_: InterruptedException) {
+                    return@Thread
+                }
+            }
+            win.update(eng.lastError ?: "таймаут движка")
+        }.apply {
+            isDaemon = true
+            name = "engine-wait"
+            start()
+        }
+    }
+
+    private fun resetGame(eng: EngineBridge, win: FloatingWindow) {
+        synchronized(gameLock) {
+            ply.clear()
+            ours = null
+        }
+        win.clearMove()
+        if (eng.ready()) {
+            compute(eng, win)
+        } else {
+            win.update("engine: init...")
+        }
+    }
+
+    private fun onOpponentMove(text: String, eng: EngineBridge, win: FloatingWindow) {
+        Thread {
+            if (!eng.ready()) {
+                win.update("engine: init...")
+                return@Thread
+            }
+            val note = synchronized(gameLock) {
+                val playWhite = playWhite()
+                val whiteToMove = ply.size % 2 == 0
+                val ourTurn = whiteToMove == playWhite
+                val oppWhite = if (ourTurn) !playWhite else whiteToMove
+                val uci = BoardMath.parseMove(text, oppWhite)
+                if (uci == null) {
+                    "ход? e7-e5"
+                } else if (ourTurn) {
+                    val mine = ours
+                    if (mine == null) {
+                        "нет моего хода"
+                    } else {
+                        ply.add(mine)
+                        ply.add(uci)
+                        ours = null
+                        null
+                    }
+                } else {
+                    ply.add(uci)
+                    ours = null
+                    null
+                }
+            }
+            if (note != null) {
+                win.update(note)
+                return@Thread
+            }
+            win.clearMove()
+            compute(eng, win)
+        }.apply {
+            isDaemon = true
+            name = "opponent-move"
+            start()
+        }
+    }
+
+    private fun compute(eng: EngineBridge, win: FloatingWindow) {
+        val playWhite = playWhite()
+        val snapshot: List<String>
+        val ourTurn: Boolean
+        synchronized(gameLock) {
+            snapshot = ply.toList()
+            ourTurn = (ply.size % 2 == 0) == playWhite
+        }
+        if (!ourTurn) {
+            win.update("ход соперника")
+            return
+        }
+        win.update("думаю…")
+        val mv = eng.bestFromMoves(snapshot)
+        val stale = synchronized(gameLock) {
+            if (ply.toList() != snapshot) {
+                true
+            } else {
+                ours = mv
+                false
+            }
+        }
+        if (stale) return
+        win.update(if (mv.isNullOrBlank()) "нет хода" else BoardMath.formatMove(mv))
+    }
+
+    private fun playWhite(): Boolean {
+        return getSharedPreferences("cal", MODE_PRIVATE).getBoolean("playWhite", true)
     }
 
     override fun onDestroy() {
